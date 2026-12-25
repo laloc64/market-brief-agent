@@ -183,11 +183,11 @@ The tools return JSON with numbers as text, computed with `Decimal`. Annualizati
 ## How verification works
 
 1. While the agent runs, the program keeps the raw result of every successful tool call.
-2. `verify_figures` extracts the figures from the finished report: numbers with `%`, with `$` or with decimals.
+2. `verify_figures` extracts the figures from the finished report: numbers with `%` or the word "percent", with `$` or with decimals.
 3. Each figure is normalized (`$5,749,189,283` becomes `5749189283`) and compared by exact decimal value with the numbers in the tool results.
 4. The report gets the footer `Verified figures: N/N`.
 
-The comparison is strict on purpose. With `10.95` in the data, `10.9%`, `11%` and `-10.95%` all fail, and so does an abbreviated amount such as `$5.75B`. Digits inside a timestamp are not evidence.
+The comparison is strict on purpose. With `10.95` in the data, `10.9%`, `11%` and `-10.95%` all fail, and so does any abbreviated amount, such as `$5.75B` or `$10.95 billion`, because the tools never return amounts that way. Digits inside a timestamp are not evidence.
 
 If a figure has no match, the report is saved as `reports/YYYY-MM-DD.unverified.md` instead of the normal name, the figures are listed on stderr, the command exits with 1 and nothing is sent to Telegram.
 
