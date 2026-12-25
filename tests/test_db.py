@@ -120,6 +120,15 @@ def test_special_characters_in_the_path_cannot_change_the_mode(db_path, tmp_path
             store.conn.execute("DELETE FROM snapshots")
 
 
+def test_last_reading(db_path, tmp_path):
+    with ReadOnlyStore(db_path) as store:
+        assert store.last_reading() == NOW
+    empty = tmp_path / "empty.db"
+    SnapshotStore(empty).close()
+    with ReadOnlyStore(empty) as store:
+        assert store.last_reading() is None
+
+
 def test_history_includes_the_start_of_the_window(db_path):
     with ReadOnlyStore(db_path) as store:
         recent = store.history("BTC", NOW - timedelta(hours=2))

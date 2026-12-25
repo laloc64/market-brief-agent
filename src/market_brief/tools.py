@@ -238,7 +238,7 @@ class Toolbox:
         }
 
     def _data_health(self) -> dict[str, Any]:
-        last = max((snap.fetched_at for snap in self._store.latest()), default=None)
+        last = self._store.last_reading()
         broken = self._store.verify()
         age = None
         if last is not None:

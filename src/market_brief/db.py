@@ -43,6 +43,11 @@ class ReadOnlyStore(SnapshotStore):
     def append(self, snapshots: object) -> NoReturn:
         raise StoreError("the store is read-only: append is not allowed")
 
+    def last_reading(self) -> datetime | None:
+        """Time of the newest reading. It reads no other column, so damaged rows do not matter."""
+        newest = self.conn.execute("SELECT MAX(fetched_at) FROM snapshots").fetchone()[0]
+        return None if newest is None else datetime.fromisoformat(newest)
+
     def history(
         self, base: str, since: datetime, exchange: str | None = None
     ) -> list[FundingSnapshot]:

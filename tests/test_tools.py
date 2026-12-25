@@ -325,6 +325,16 @@ def test_unreadable_values_become_a_tool_error(db_path):
     assert result.content == "get_latest_snapshot could not read the data (InvalidOperation)"
 
 
+def test_data_health_still_works_when_a_stored_value_is_damaged(db_path):
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE snapshots SET funding_rate = 'oops' WHERE id = 36")
+    conn.close()
+    with ReadOnlyStore(db_path) as store:
+        result = call(Toolbox(store, NOW), "get_data_health")
+    assert (result["hash_chain_intact"], result["first_broken_row"]) == (False, "36")
+    assert result["last_reading"] == "2026-12-10T21:00:00+00:00"
+
+
 def test_now_must_be_timezone_aware(db_path):
     with ReadOnlyStore(db_path) as store, pytest.raises(ValueError, match="timezone-aware"):
         Toolbox(store, datetime(2026, 12, 10, 21, 0))
