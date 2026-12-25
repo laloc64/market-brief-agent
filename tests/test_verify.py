@@ -110,6 +110,39 @@ def test_other_numbers_are_not_figures(report):
     assert verify_figures(report, TOOL_RESULTS) == VerificationResult(0, 0, ())
 
 
+@pytest.mark.parametrize("word", ["thousand", "million", "billion", "trillion"])
+def test_an_amount_abbreviated_with_a_word_is_never_verified(word):
+    """10.95 is in the tool results, but "$10.95 billion" is another amount, like "$10.95B"."""
+    result = verify_figures(f"Open interest is $10.95 {word}.", TOOL_RESULTS)
+    assert result == VerificationResult(0, 1, (f"$10.95 {word}",))
+
+
+@pytest.mark.parametrize(
+    ("report", "returned"),
+    [
+        ("Funding is 12 percent a year.", "12.00"),
+        ("The mark price is $ 500 today.", "500.0"),
+        ("The balance is $-5,000 today.", "-5000"),
+    ],
+)
+def test_other_ways_to_write_a_figure_are_compared_by_value(report, returned):
+    results = [json.dumps({"value": returned})]
+    assert verify_figures(report, results) == VerificationResult(1, 1, ())
+
+
+@pytest.mark.parametrize(
+    ("report", "returned", "figure"),
+    [
+        ("Funding is 12 percent a year.", "12.5", "12 percent"),
+        ("The mark price is $ 500 today.", "5000", "$ 500"),
+        ("The balance is $-5,000 today.", "5000", "$-5,000"),
+    ],
+)
+def test_other_ways_to_write_a_figure_are_reported_without_a_match(report, returned, figure):
+    results = [json.dumps({"value": returned})]
+    assert verify_figures(report, results) == VerificationResult(0, 1, (figure,))
+
+
 def test_one_invented_figure_among_real_ones_is_reported():
     report = "BTC pays 10.95%, SOL pays -2.19% and ETH pays 7.77%; the price is $64,000."
     assert verify_figures(report, TOOL_RESULTS) == VerificationResult(3, 4, ("7.77%",))

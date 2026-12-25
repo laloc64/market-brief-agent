@@ -18,7 +18,12 @@ class VerificationResult:
     unverified: tuple[str, ...]
 
 
-FIGURE_RE = re.compile(r"[+\-−]?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?[KMBT]?(?: ?%)?")
+FIGURE_RE = re.compile(
+    r"(?:[+\-−]?\$ ?|\$[+\-−]|[+\-−])?"  # sign and dollar: -$5, $5, $ 500, $-5, -2
+    r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"  # digits, thousands separators, decimals
+    r"(?: (?:thousand|million|billion|trillion)\b|[KMBT])?"  # abbreviations
+    r"(?: ?%| percent\b)?"  # percentage
+)
 
 
 def _evidence(tool_results: Sequence[str]) -> set[Decimal]:
@@ -53,16 +58,16 @@ def _figures(report: str) -> list[str]:
     figures = []
     for match in FIGURE_RE.finditer(report):
         text = match.group()
-        if "%" in text or "$" in text or "." in text:
+        if "%" in text or "$" in text or "." in text or "percent" in text:
             figures.append(text)
     return figures
 
 
 def _to_decimal(figure: str) -> Decimal | None:
-    """Value of a figure as written in the report, or None if it is abbreviated (K, M, B, T)."""
-    if any(letter in figure for letter in "KMBT"):
+    """Value of a figure as written in the report, or None if it is abbreviated."""
+    cleaned = figure.replace("percent", "").replace("−", "-")
+    if any(char.isalpha() for char in cleaned):
         return None
-    cleaned = figure.replace("−", "-")
     for symbol in ("$", "%", ",", " "):
         cleaned = cleaned.replace(symbol, "")
     return Decimal(cleaned)
@@ -75,21 +80,23 @@ def verify_figures(report: str, tool_results: Sequence[str]) -> VerificationResu
     the JSON text of every successful tool call, where numbers are strings such as ``"10.95"``,
     ``"-2.19"`` or ``"5120000000"``.
 
-    What counts as a figure: a number with a percent sign (``12%``, ``12 %``), with a dollar sign
-    (``$64,000``) or with decimals (``0.0001``). Other whole numbers, dates and times do not count.
-    Every occurrence counts, so a figure repeated twice adds 2 to ``total``.
+    What counts as a figure: a number with a percent sign (``12%``, ``12 %``) or the word
+    ``percent``, with a dollar sign (``$64,000``, ``$ 500``, ``$-5,000``) or with decimals
+    (``0.0001``). Other whole numbers, dates and times do not count. Every occurrence counts, so
+    a figure repeated twice adds 2 to ``total``.
 
     How figures are compared: by exact decimal value, after removing ``$``, ``%`` and thousands
     separators. ``$64,000`` matches ``"64000.0"``, but ``10.9%`` does not match ``"10.95"``.
     The sign matters: ``+`` is optional, ``-`` and the Unicode minus (U+2212) are the same, and a
     Markdown bullet ("- 10.95%") is not a minus sign. Amounts abbreviated with K, M, B or T
-    (``$5.12B``) are never verified, because the tools do not return them that way.
+    (``$5.12B``) or written with thousand, million, billion or trillion (``$10.95 billion``) are
+    never verified, because the tools do not return them that way.
 
     What counts as evidence: only JSON values that are a number as a whole. Digits inside other
     text, such as a timestamp, prove nothing.
 
     ``unverified`` lists the figures without a match, in the order of the report and as written
-    there, including their sign, ``$``, ``%`` and K/M/B/T suffix.
+    there, including their sign, ``$``, ``%`` and any K/M/B/T or word suffix.
     """
     evidence = _evidence(tool_results)
     figures = _figures(report)
