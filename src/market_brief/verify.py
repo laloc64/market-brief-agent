@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 
 
 @dataclass(frozen=True)
@@ -13,6 +16,56 @@ class VerificationResult:
     verified: int
     total: int
     unverified: tuple[str, ...]
+
+
+FIGURE_RE = re.compile(r"[+\-−]?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?[KMBT]?(?: ?%)?")
+
+
+def _evidence(tool_results: Sequence[str]) -> set[Decimal]:
+    """Set of Decimal values found in the tool results."""
+    found: set[Decimal] = set()
+    for text in tool_results:
+        _collect(json.loads(text), found)
+    return found
+
+
+def _collect(value: object, found: set[Decimal]) -> None:
+    """Add every value that is a number as a whole to ``found``, looking inside dicts and lists."""
+    if isinstance(value, dict):
+        for item in value.values():
+            _collect(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            _collect(item, found)
+    elif isinstance(value, bool) or value is None:
+        return
+    elif isinstance(value, str | int | float):
+        try:
+            number = Decimal(str(value))
+        except InvalidOperation:
+            return
+        if number.is_finite():
+            found.add(number)
+
+
+def _figures(report: str) -> list[str]:
+    """Figures as written in the report, in order."""
+    figures = []
+    for match in FIGURE_RE.finditer(report):
+        text = match.group()
+        if "%" in text or "$" in text or "." in text:
+            figures.append(text)
+    return figures
+
+
+def _to_decimal(figure: str) -> Decimal | None:
+    """Value of a figure as written in the report, or None if it is abbreviated (K, M, B, T)."""
+    if any(letter in figure for letter in "KMBT"):
+        return None
+    cleaned = figure.replace("−", "-")
+    for symbol in ("$", "%", ",", " "):
+        cleaned = cleaned.replace(symbol, "")
+    return Decimal(cleaned)
 
 
 def verify_figures(report: str, tool_results: Sequence[str]) -> VerificationResult:
@@ -38,4 +91,15 @@ def verify_figures(report: str, tool_results: Sequence[str]) -> VerificationResu
     ``unverified`` lists the figures without a match, in the order of the report and as written
     there, including their sign, ``$``, ``%`` and K/M/B/T suffix.
     """
-    raise NotImplementedError("verify_figures is implemented by the project owner")
+    evidence = _evidence(tool_results)
+    figures = _figures(report)
+    unverified = []
+    for figure in figures:
+        value = _to_decimal(figure)
+        if value is None or value not in evidence:
+            unverified.append(figure)
+    return VerificationResult(
+        verified=len(figures) - len(unverified),
+        total=len(figures),
+        unverified=tuple(unverified),
+    )
