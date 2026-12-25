@@ -22,10 +22,8 @@ Code, tests and docs are written in English.
 
 ## The verifier belongs to the author
 
-`src/market_brief/verify.py` is implemented by the repository owner by hand. Do not implement `verify_figures`, and do not weaken, skip or xfail `tests/test_verify.py` to make it pass.
+`src/market_brief/verify.py` is written by the repository owner by hand. Do not modify it, and do not change, weaken, skip or xfail `tests/test_verify.py`, without asking the owner first. If one of its tests fails, report it instead of fixing it.
 
 ## Before finishing a change
 
 Run `ruff check . && ruff format --check . && pytest`. Do not add a git remote or push unless the owner asks.
-
-Until the owner implements `verify_figures`, `tests/test_verify.py` is expected to fail. In that case run `pytest --deselect tests/test_verify.py` for everything else, and tell the owner the state of `test_verify.py` without trying to fix it.
