@@ -43,7 +43,9 @@ def line(output, name):
     """The line of one check, followed by its fix if it has one."""
     lines = output.splitlines()
     start = next(number for number, text in enumerate(lines) if text[2:].startswith(f"{name}: "))
-    return "\n".join(text for text in lines[start : start + 2] if text.strip() and text[0] in "✓✗ ")
+    return "\n".join(
+        text for text in lines[start : start + 2] if text.strip() and text[0] in "✓⚠✗ "
+    )
 
 
 def test_a_good_setup_passes_every_check(doctor, settings, db_path):
@@ -132,13 +134,29 @@ def test_an_empty_database_is_a_problem(doctor, settings, tmp_path):
     assert "funding-scanner scan" in line(output, "Database")
 
 
-@pytest.mark.parametrize(("hours", "mark"), [(24, "✓"), (25, "✗")])
-def test_old_data_is_a_problem_after_a_day(doctor, settings, hours, mark):
+@pytest.mark.parametrize(
+    ("hours", "mark", "summary"),
+    [
+        (2, "✓", "Everything looks good."),
+        (3, "⚠", "1 warning found."),
+        (24, "⚠", "1 warning found."),
+        (25, "✗", "1 problem found."),
+    ],
+)
+def test_late_data_is_a_warning_and_old_data_a_problem(doctor, settings, hours, mark, summary):
     code, output = doctor(settings, now=NOW + timedelta(hours=hours))
     assert code == (mark == "✗")
+    assert output.splitlines()[-1] == summary
     found = line(output, "Database")
     assert found.startswith(f"{mark} Database: ")
     assert f"the last one {hours}.00 hours ago" in found
+    assert ("funding-scanner is still running" in found) == (mark != "✓")
+
+
+def test_problems_and_warnings_are_counted_apart(doctor, settings):
+    code, output = doctor({**settings, "model": "a b"}, now=NOW + timedelta(hours=3))
+    assert code == 1
+    assert output.splitlines()[-1] == "1 problem and 1 warning found."
 
 
 def test_a_broken_hash_chain_is_a_problem(doctor, settings, db_path):
