@@ -1,4 +1,4 @@
-"""Command line: ``market-brief setup``, ``test``, ``run`` and ``tools``."""
+"""Command line: ``market-brief setup``, ``test``, ``doctor``, ``run`` and ``tools``."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from .agent import AgentError, ClaudeClient, run_agent
 from .channels import ChannelError, Telegram, configured_channels
 from .config import DEFAULT_DB, Config, ConfigError, load_config
 from .db import ReadOnlyStore, StoreError
+from .doctor import run_doctor
 from .offline import TOP_N, OfflineError, build_offline_report
 from .report import add_footer, save_report
 from .tools import BASES, MAX_HOURS, Toolbox
@@ -75,6 +76,13 @@ def build_parser() -> argparse.ArgumentParser:
         description="Send a short test message to every configured channel and say which ones "
         "worked. It does not call the Claude API or read the database.",
     )
+    commands.add_parser(
+        "doctor",
+        help="check the configuration, database, API key and channels",
+        description="Check the configuration and its permissions, the database and its hash "
+        "chain, the API key and the channels, and say how to fix each problem. It only reads: "
+        "it does not use the network, so use `market-brief test` to try the channels.",
+    )
     run_command = commands.add_parser("run", parents=[shared], help="write the brief")
     run_command.add_argument(
         "--offline", action="store_true", help="use a template instead of the Claude API"
@@ -104,6 +112,8 @@ def main(
             if not is_interactive():
                 return _fail("setup asks questions, so it needs an interactive terminal", 2)
             return run_setup(env)
+        if args.command == "doctor":
+            return run_doctor(env, now)
         config = load_config(env)
         if args.command == "test":
             return _test(config)

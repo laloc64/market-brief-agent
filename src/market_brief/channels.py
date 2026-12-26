@@ -25,13 +25,13 @@ class Channel(ABC):
     @property
     def is_configured(self) -> bool:
         """True if the user gave any of its settings, even if others are missing."""
-        return any(self._config.source(key) not in (None, "default") for key in self._keys())
+        return any(self._config.source(key) not in (None, "default") for key in self.keys)
 
     @property
     def problems(self) -> list[str]:
         """What must be fixed before sending. Checked without using the network."""
         found = []
-        for key in self._keys():
+        for key in self.keys:
             value = self._config[key]
             if not value:
                 found.append(f"{key} is not set")
@@ -43,7 +43,8 @@ class Channel(ABC):
     def send(self, text: str) -> None:
         """Deliver the text or raise ``ChannelError``."""
 
-    def _keys(self) -> list[str]:
+    @property
+    def keys(self) -> list[str]:
         return [key for key in SETTINGS if key.startswith(f"{self.section}.")]
 
 
