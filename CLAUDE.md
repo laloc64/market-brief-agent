@@ -1,6 +1,6 @@
 # Notes for AI coding assistants
 
-Code, tests and docs are written in English.
+Code, tests and docs are written in English. The user guide also has a Spanish version: change `docs/USAGE.md` and `docs/USAGE.es.md` together.
 
 ## Non-negotiable rules
 

@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import anthropic
 
@@ -63,12 +64,33 @@ def _time(value: str) -> str:
     return f"{int(match[1]):02}:{match[2]}"
 
 
+class _HelpFormatter(argparse.HelpFormatter):
+    """Wrap the text as usual, but keep the lines of the examples."""
+
+    def _fill_text(self, text: str, width: int, indent: str) -> str:
+        if text.startswith("examples:"):
+            return text
+        return super()._fill_text(text, width, indent)
+
+
+def _examples(*lines: str) -> str:
+    return "\n  ".join(("examples:", *lines))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="market-brief",
-        description="Daily brief on funding rates and open interest, with verified figures.",
+        description="Daily brief on funding rates and open interest, with verified figures. "
+        "Start with `setup`, check it with `doctor` and `test`, and then use `run`.",
+        formatter_class=_HelpFormatter,
+        epilog=_examples(
+            "market-brief setup                    save your settings",
+            "market-brief run                      write today's brief",
+            "market-brief schedule --time 08:10    write and send it every day",
+            "market-brief run --help               options of one command",
+        ),
     )
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     debug = argparse.ArgumentParser(add_help=False)
     debug.add_argument(
@@ -80,6 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
     shared.add_argument(
         "--db",
         type=Path,
+        metavar="FILE",
         help="funding-scanner database, opened read-only "
         f"(default: the one chosen in setup, or {DEFAULT_DB})",
     )
@@ -87,38 +110,70 @@ def build_parser() -> argparse.ArgumentParser:
         "--hours",
         type=_hours,
         default=24,
+        metavar="N",
         help=f"funding history window, 1 to {MAX_HOURS} (default: %(default)s)",
     )
 
-    commands.add_parser(
+    def add(name: str, summary: str, description: str, examples: str, *parents: Any) -> Any:
+        return commands.add_parser(
+            name,
+            parents=parents,
+            help=summary,
+            description=description,
+            epilog=examples,
+            formatter_class=_HelpFormatter,
+        )
+
+    add(
         "setup",
-        help="choose the database, API key, model and channels",
-        description="Ask for the database, the Claude API key, the model and where to send the "
-        "reports, and save the answers in ~/.config/market-brief/config.toml (or under "
-        "XDG_CONFIG_HOME), readable only by you. Run it again to change something. "
-        "Environment variables win over the file.",
+        "choose the database, API key, model and channels",
+        "Ask for the database, the Claude API key, the model and where to send the reports "
+        "(Telegram, Slack or email, all optional), and save the answers in "
+        "~/.config/market-brief/config.toml (or under XDG_CONFIG_HOME), readable only by you. "
+        "Run it again to change something: Enter keeps each saved value. Environment variables "
+        "win over the file.",
+        _examples("market-brief setup"),
     )
-    commands.add_parser(
+    add(
         "test",
-        parents=[debug],
-        help="send a test message to every configured channel",
-        description="Send a short test message to every configured channel and say which ones "
-        "worked. It does not call the Claude API or read the database.",
+        "send a test message to every configured channel",
+        "Send a short test message to every configured channel and say which ones worked. It "
+        "does not call the Claude API or read the database.",
+        _examples("market-brief test", "market-brief test --debug"),
+        debug,
     )
-    commands.add_parser(
+    add(
         "doctor",
-        parents=[debug],
-        help="check the configuration, database, API key and channels",
-        description="Check the configuration and its permissions, the database and its hash "
-        "chain, the API key and the channels, and say how to fix each problem. It only reads: "
-        "it does not use the network, so use `market-brief test` to try the channels.",
+        "check the configuration, database, API key and channels",
+        "Check the configuration and its permissions, the database and its hash chain, the API "
+        "key and the channels, and say how to fix each problem. It only reads: it does not use "
+        "the network, so use `market-brief test` to try the channels.",
+        _examples("market-brief doctor", "market-brief doctor --debug"),
+        debug,
     )
-    run_command = commands.add_parser("run", parents=[shared, debug], help="write the brief")
+    run_command = add(
+        "run",
+        "write the brief, and send it if you ask",
+        "Write the brief, check every figure in it against the data and save it. A report with "
+        "unverified figures is saved as YYYY-MM-DD.unverified.md, is never sent, and makes the "
+        "command fail.",
+        _examples(
+            "market-brief run                      write it with Claude",
+            "market-brief run --offline            use a template, free and without a key",
+            "market-brief run --send               also send it to every channel",
+            "market-brief run --hours 72 --out weekend.md",
+        ),
+        shared,
+        debug,
+    )
     run_command.add_argument(
         "--offline", action="store_true", help="use a template instead of the Claude API"
     )
     run_command.add_argument(
-        "--out", type=Path, help="report file (default: reports/YYYY-MM-DD.md, UTC date)"
+        "--out",
+        type=Path,
+        metavar="FILE",
+        help="report file (default: reports/YYYY-MM-DD.md, UTC date)",
     )
     delivery = run_command.add_mutually_exclusive_group()
     delivery.add_argument(
@@ -130,13 +185,18 @@ def build_parser() -> argparse.ArgumentParser:
     delivery.add_argument(
         "--telegram", action="store_true", help="send the brief only to Telegram once verified"
     )
-    schedule_command = commands.add_parser(
+    schedule_command = add(
         "schedule",
-        help="write and send the brief every day at the same time",
-        description="Install a systemd user timer that runs `market-brief run --send` once a "
-        "day. It uses the settings saved by `market-brief setup`, because it does not see the "
-        "variables of your terminal, and saves the reports under the folder where you run this. "
-        "If the computer is off at that time, it runs when it is on again.",
+        "write and send the brief every day at the same time",
+        "Install a systemd user timer that runs `market-brief run --send` once a day. It uses "
+        "the settings saved by `market-brief setup`, because it does not see the variables of "
+        "your terminal, and saves the reports under the folder where you run this. If the "
+        "computer is off at that time, it runs when it is on again.",
+        _examples(
+            "market-brief schedule --time 08:10    install it, or change the time",
+            "market-brief schedule --status        show the next run",
+            "market-brief schedule --off           remove it",
+        ),
     )
     action = schedule_command.add_mutually_exclusive_group(required=True)
     action.add_argument(
@@ -144,7 +204,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     action.add_argument("--off", action="store_true", help="remove it")
     action.add_argument("--status", action="store_true", help="show the next run")
-    commands.add_parser("tools", parents=[shared], help="print the output of every tool")
+    add(
+        "tools",
+        "print the output of every tool, for debugging",
+        "Print what each of the agent's tools returns, which is all the data Claude can see. It "
+        "does not call the Claude API.",
+        _examples("market-brief tools", "market-brief tools --hours 72"),
+        shared,
+    )
     return parser
 
 

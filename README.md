@@ -19,6 +19,8 @@ Language models write good summaries but can misquote a number, and one wrong fi
 
 ## Quick start
 
+This is the short version. The [user guide](docs/USAGE.md) ([en español](docs/USAGE.es.md)) covers setup, channels, scheduling and troubleshooting.
+
 Requires Python 3.11 or newer. funding-scanner is not on PyPI, so clone it next to this repository and install it first:
 
 ```bash
@@ -36,6 +38,7 @@ To let Claude write the brief, save your settings once and drop the options:
 
 ```bash
 market-brief setup
+market-brief doctor        # check the settings and the database
 market-brief run
 ```
 
@@ -195,6 +198,7 @@ src/market_brief/
   verify.py    checks each figure against the tool results
   report.py    footer, file names, notices and splitting of long messages
   cli.py       command-line interface
+docs/          user guide in English and Spanish
 tests/         offline tests with sample data and a fake API client
 ```
 
