@@ -4,7 +4,7 @@ import socket
 import anthropic
 import httpx2
 import pytest
-from conftest import NOW, FakeClient, reply, text, tool_use
+from conftest import API_KEY, NOW, FakeClient, assert_no_secrets, reply, text, tool_use
 from funding_scanner.report import DISCLAIMER
 
 from market_brief import agent
@@ -159,31 +159,44 @@ def test_a_report_without_data_or_text_is_rejected(toolbox):
         run(FakeClient(reply("tool_use", text("Hm."))), toolbox)
 
 
-def api_error(kind, status, message="details"):
-    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
-    return kind(message, response=httpx2.Response(status, request=request), body=None)
+REQUEST = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+
+
+def api_error(kind, status):
+    message = f"raw answer about {API_KEY}"
+    return kind(message, response=httpx2.Response(status, request=REQUEST), body=None)
 
 
 @pytest.mark.parametrize(
     ("error", "message"),
     [
-        (api_error(anthropic.AuthenticationError, 401), "rejected ANTHROPIC_API_KEY"),
+        (api_error(anthropic.BadRequestError, 400), "refused the request: check your credits"),
+        (api_error(anthropic.AuthenticationError, 401), "rejected the API key"),
+        (api_error(anthropic.APIStatusError, 402), "billing problem"),
+        (api_error(anthropic.PermissionDeniedError, 403), "no permission"),
         (api_error(anthropic.NotFoundError, 404), "does not know the model 'claude-sonnet-5-6'"),
-        (api_error(anthropic.RateLimitError, 429), "rate limit"),
-        (api_error(anthropic.BadRequestError, 400, "low credit"), "returned an error: low credit"),
+        (api_error(anthropic.ConflictError, 409), r"returned an error \(HTTP 409\)$"),
+        (api_error(anthropic.RateLimitError, 429), "limit was reached"),
+        (api_error(anthropic.OverloadedError, 529), r"having problems \(HTTP 529\)"),
+        (anthropic.APITimeoutError(REQUEST), "took too long"),
         (
-            anthropic.APIConnectionError(
-                message="bad header sk-ant-secret",
-                request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"),
-            ),
-            r"could not reach the Claude API \(APIConnectionError\)$",
+            anthropic.APIConnectionError(message=f"raw header {API_KEY}", request=REQUEST),
+            "could not connect to the Claude API$",
+        ),
+        (
+            anthropic.APIError(f"raw answer {API_KEY}", REQUEST, body=None),
+            "could not be read",
         ),
     ],
-    ids=["key", "model", "rate limit", "bad request", "connection"],
+    ids=lambda value: None if isinstance(value, str) else type(value).__name__,
 )
-def test_api_errors_become_clear_messages(toolbox, error, message):
-    with pytest.raises(AgentError, match=message):
+def test_api_errors_are_explained_without_secrets_or_raw_answers(toolbox, error, message):
+    with pytest.raises(AgentError, match=message) as caught:
         run(FakeClient(error), toolbox)
+    assert "raw" not in str(caught.value)
+    assert_no_secrets(str(caught.value))
+    # A traceback must not show the original error either.
+    assert caught.value.__suppress_context__
 
 
 def test_the_network_is_blocked_in_tests():

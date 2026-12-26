@@ -1,4 +1,4 @@
-"""Finish a report: verification footer, file name and Telegram-sized messages."""
+"""Finish a report: verification footer, file name, notices and Telegram-sized messages."""
 
 from __future__ import annotations
 
@@ -26,6 +26,24 @@ def save_report(report: str, path: Path, result: VerificationResult) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(report, encoding="utf-8")
     return target
+
+
+def unverified_notice(path: Path, result: VerificationResult) -> str:
+    """Sent instead of a report that failed verification. It never quotes the report."""
+    failed = result.total - result.verified
+    return (
+        f"market-brief: {path.stem.removesuffix('.unverified')} failed verification\n\n"
+        f"{failed} of {result.total} figures were not found in the data, so the report was not "
+        f"sent. It is saved as {path.name} on the computer that made it."
+    )
+
+
+def no_report_notice(day: str, reason: str) -> str:
+    """Sent when no report could be written."""
+    return (
+        f"market-brief: there is no report for {day}\n\nReason: {reason}.\n"
+        "Run `market-brief doctor` on the computer that makes the reports."
+    )
 
 
 def split_message(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:

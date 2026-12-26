@@ -13,20 +13,28 @@ from pathlib import Path
 import anthropic
 
 from .agent import AgentError, ClaudeClient, run_agent
-from .channels import ChannelError, Telegram, configured_channels
+from .channels import Channel, ChannelError, Telegram, configured_channels
 from .config import DEFAULT_DB, Config, ConfigError, load_config
 from .db import ReadOnlyStore, StoreError
 from .doctor import run_doctor
 from .offline import TOP_N, OfflineError, build_offline_report
-from .report import add_footer, save_report
+from .report import add_footer, no_report_notice, save_report, unverified_notice
 from .tools import BASES, MAX_HOURS, Toolbox
-from .verify import verify_figures
+from .verify import VerificationResult, verify_figures
 from .wizard import is_interactive, run_setup
 
 ClientFactory = Callable[[str], ClaudeClient]
 
 CLAUDE_API = "https://api.anthropic.com"
 TEST_MESSAGE = "market-brief test message\n\nThis channel works: your reports can arrive here."
+
+
+class UsageError(Exception):
+    """The command cannot start: something is missing or contradictory."""
+
+
+class MissingKeyError(UsageError):
+    """There is no Claude API key and the report needs one."""
 
 
 def make_client(api_key: str) -> ClaudeClient:
@@ -90,8 +98,15 @@ def build_parser() -> argparse.ArgumentParser:
     run_command.add_argument(
         "--out", type=Path, help="report file (default: reports/YYYY-MM-DD.md, UTC date)"
     )
-    run_command.add_argument(
-        "--telegram", action="store_true", help="also send the brief to Telegram once verified"
+    delivery = run_command.add_mutually_exclusive_group()
+    delivery.add_argument(
+        "--send",
+        action="store_true",
+        help="send the brief to every configured channel once verified, or a short notice if "
+        "it fails verification or cannot be written",
+    )
+    delivery.add_argument(
+        "--telegram", action="store_true", help="send the brief only to Telegram once verified"
     )
     commands.add_parser("tools", parents=[shared], help="print the output of every tool")
     return parser
@@ -110,7 +125,7 @@ def main(
     try:
         if args.command == "setup":
             if not is_interactive():
-                return _fail("setup asks questions, so it needs an interactive terminal", 2)
+                raise UsageError("setup asks questions, so it needs an interactive terminal")
             return run_setup(env)
         if args.command == "doctor":
             return run_doctor(env, now)
@@ -121,10 +136,13 @@ def main(
         if args.command == "tools":
             return _tools(args, now)
         return _run(args, config, client_factory, now)
-    except ConfigError as exc:
+    except (UsageError, ConfigError) as exc:
         return _fail(str(exc), 2)
     except (StoreError, OfflineError, AgentError, OSError) as exc:
         return _fail(str(exc))
+    except Exception as exc:
+        # A traceback could show private data, and with a timer it would stay in the system log.
+        return _fail(f"unexpected error ({type(exc).__name__})")
 
 
 def _fail(message: str, code: int = 1) -> int:
@@ -133,29 +151,60 @@ def _fail(message: str, code: int = 1) -> int:
 
 
 def _run(
+    args: argparse.Namespace, config: Config, client_factory: ClientFactory, now: datetime
+) -> int:
+    # Check everything that can be wrong before spending API credits.
+    channels = _chosen_channels(args, config)
+    out = args.out or Path("reports") / f"{now:%Y-%m-%d}.md"
+    if out.resolve() == args.db.resolve():
+        raise UsageError("--out cannot be the database")
+
+    try:
+        report, path, result = _write_report(args, config, client_factory, now, out)
+    except Exception as exc:
+        if args.send:
+            notice = no_report_notice(f"{now:%Y-%m-%d}", _reason(exc))
+            _deliver(channels, notice, "notice sent, there is no report")
+        raise
+    print(f"Report written to {path} (verified figures: {result.verified}/{result.total}).")
+    if result.unverified:
+        if args.send:
+            notice = unverified_notice(path, result)
+            _deliver(channels, notice, "notice sent, the report failed verification")
+        return _fail(f"figures not found in the tool results: {', '.join(result.unverified)}")
+    return 0 if _deliver(channels, report, "report sent") else 1
+
+
+def _chosen_channels(args: argparse.Namespace, config: Config) -> list[Channel]:
+    """The channels to send to. At least one must be ready; the others are reported later."""
+    if args.telegram:
+        channels: list[Channel] = [Telegram(config)]
+    elif args.send:
+        channels = configured_channels(config)
+    else:
+        return []
+    if all(channel.problems for channel in channels):
+        problems = [problem for channel in channels for problem in channel.problems]
+        raise UsageError(
+            f"nowhere to send the report: {'; '.join(problems) or 'no channel is configured'} "
+            "(run `market-brief setup`)"
+        )
+    return channels
+
+
+def _write_report(
     args: argparse.Namespace,
     config: Config,
     client_factory: ClientFactory,
     now: datetime,
-) -> int:
-    # Check everything that can be wrong before spending API credits.
+    out: Path,
+) -> tuple[str, Path, VerificationResult]:
     api_key = config["anthropic_api_key"]
     if not args.offline and not api_key:
-        return _fail(
+        raise MissingKeyError(
             "there is no Claude API key: run `market-brief setup`, set ANTHROPIC_API_KEY, "
-            "or use --offline to run without the API",
-            2,
+            "or use --offline to run without the API"
         )
-    telegram = Telegram(config)
-    if args.telegram and telegram.problems:
-        return _fail(
-            f"--telegram cannot be used: {'; '.join(telegram.problems)} (run `market-brief setup`)",
-            2,
-        )
-    out = args.out or Path("reports") / f"{now:%Y-%m-%d}.md"
-    if out.resolve() == args.db.resolve():
-        return _fail("--out cannot be the database", 2)
-
     with ReadOnlyStore(args.db) as store:
         toolbox = Toolbox(store, now)
         if args.offline:
@@ -169,38 +218,45 @@ def _run(
                 f"({outcome.cached_tokens} from cache), {outcome.output_tokens} output tokens.",
                 file=sys.stderr,
             )
-
     result = verify_figures(report, tool_results)
     report = add_footer(report, result)
-    path = save_report(report, out, result)
-    print(f"Report written to {path} (verified figures: {result.verified}/{result.total}).")
-    if result.unverified:
-        return _fail(f"figures not found in the tool results: {', '.join(result.unverified)}")
-    if args.telegram:
+    return report, save_report(report, out, result), result
+
+
+def _reason(exc: Exception) -> str:
+    """Why there is no report, in words that can leave this computer: no paths or details."""
+    if isinstance(exc, AgentError):
+        return str(exc)
+    if isinstance(exc, MissingKeyError):
+        return "there is no Claude API key"
+    if isinstance(exc, (StoreError, OfflineError)):
+        return "the database could not be read"
+    if isinstance(exc, OSError):
+        return "a file could not be read or written"
+    return "an unexpected error"
+
+
+def _deliver(channels: Sequence[Channel], text: str, done: str) -> bool:
+    """Send the text to every channel, even if one fails. True if all of them worked."""
+    all_sent = True
+    for channel in channels:
         try:
-            telegram.send(report)
+            if channel.problems:
+                raise ChannelError("; ".join(channel.problems))
+            channel.send(text)
         except ChannelError as exc:
-            return _fail(f"the report was not sent to Telegram: {exc}")
-        print("Report sent to Telegram.")
-    return 0
+            all_sent = False
+            print(f"✗ {channel.name}: {exc}")
+        else:
+            print(f"✓ {channel.name}: {done}")
+    return all_sent
 
 
 def _test(config: Config) -> int:
     channels = configured_channels(config)
     if not channels:
-        return _fail("no channel is configured: run `market-brief setup`", 2)
-    failed = False
-    for channel in channels:
-        try:
-            if channel.problems:
-                raise ChannelError("; ".join(channel.problems))
-            channel.send(TEST_MESSAGE)
-        except ChannelError as exc:
-            failed = True
-            print(f"✗ {channel.name}: {exc}")
-        else:
-            print(f"✓ {channel.name}: test message sent")
-    return 1 if failed else 0
+        raise UsageError("no channel is configured: run `market-brief setup`")
+    return 0 if _deliver(channels, TEST_MESSAGE, "test message sent") else 1
 
 
 def _tools(args: argparse.Namespace, now: datetime) -> int:

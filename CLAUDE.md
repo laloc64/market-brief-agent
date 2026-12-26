@@ -21,7 +21,7 @@ Code, tests and docs are written in English.
 - Never force tools: use `tool_choice` `auto`, because recent models reject forced tool use.
 - The agent loop is limited to 8 turns and a token budget. The default model is `claude-sonnet-5-6`; the `model` setting overrides it.
 - Every figure in a report comes from a tool, missing data is stated, and reports never give investment advice.
-- If verification fails, save the report as `reports/YYYY-MM-DD.unverified.md`, exit with an error and do not send it to Telegram.
+- If verification fails, save the report as `reports/YYYY-MM-DD.unverified.md`, exit with an error and never send it. `run --send` sends a short notice instead, also when there is no report.
 
 ## The verifier belongs to the author
 

@@ -196,7 +196,7 @@ def test_a_telegram_failure_keeps_the_report_and_hides_the_token(run, workdir, c
     assert run("--offline", "--telegram", env=TELEGRAM) == 1
     assert (workdir / "reports" / "2026-12-10.md").exists()
     output = capsys.readouterr()
-    assert "not sent to Telegram: could not connect" in output.err
+    assert "✗ Telegram: could not connect" in output.out
     assert_no_secrets(output.out, output.err)
 
 

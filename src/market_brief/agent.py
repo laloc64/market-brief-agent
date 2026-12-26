@@ -21,7 +21,7 @@ TOKEN_BUDGET = 150_000
 
 
 class AgentError(Exception):
-    """The agent did not finish a report. The message is safe to print."""
+    """The agent did not finish a report. The message is short and safe to print or send."""
 
 
 class ClaudeClient(Protocol):
@@ -93,17 +93,33 @@ def _ask(client: ClaudeClient, model: str, messages: list[dict[str, Any]]) -> Me
             cache_control={"type": "ephemeral"},
             messages=messages,
         )
-    except anthropic.AuthenticationError as exc:
-        raise AgentError("the Claude API rejected ANTHROPIC_API_KEY") from exc
-    except anthropic.NotFoundError as exc:
-        raise AgentError(f"the Claude API does not know the model {model!r}") from exc
-    except anthropic.RateLimitError as exc:
-        raise AgentError("the Claude API rate limit was reached; try again later") from exc
-    except anthropic.APIStatusError as exc:
-        raise AgentError(f"the Claude API returned an error: {exc.message}") from exc
     except anthropic.APIError as exc:
-        # No details: a connection error can quote the request, which carries the API key.
-        raise AgentError(f"could not reach the Claude API ({type(exc).__name__})") from exc
+        # The original error can quote the API's answer or the request, which carries the key.
+        raise AgentError(_api_reason(exc, model)) from None
+
+
+_API_REASONS = {
+    400: "the Claude API refused the request: check your credits and spend limit in the Console",
+    401: "the Claude API rejected the API key",
+    402: "the Claude API reports a billing problem: check your credits in the Console",
+    403: "the API key has no permission for this request: check its workspace in the Console",
+    429: "the Claude API limit was reached: try again later or check your spend limit",
+}
+
+
+def _api_reason(exc: anthropic.APIError, model: str) -> str:
+    if isinstance(exc, anthropic.APITimeoutError):
+        return "the Claude API took too long to answer"
+    if isinstance(exc, anthropic.APIConnectionError):
+        return "could not connect to the Claude API"
+    if not isinstance(exc, anthropic.APIStatusError):
+        return "the Claude API gave an answer that could not be read"
+    if exc.status_code == 404:
+        return f"the Claude API does not know the model {model!r}"
+    if exc.status_code >= 500:
+        return f"the Claude API is having problems (HTTP {exc.status_code}): try again later"
+    unknown = f"the Claude API returned an error (HTTP {exc.status_code})"
+    return _API_REASONS.get(exc.status_code, unknown)
 
 
 def _run_tools(

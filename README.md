@@ -15,7 +15,7 @@ Language models write good summaries but can misquote a number, and one wrong fi
 - **Read-only by construction:** SQLite is opened with `mode=ro`, and there is no free-form SQL and no order placement.
 - **Offline mode:** the same data in a fixed template, without an API key or any cost.
 - **Data health in every brief:** age of the last reading, missing values and whether funding-scanner's hash chain is intact.
-- **Optional delivery to Telegram**, only for verified reports.
+- **Optional delivery to Telegram**, only for verified reports. If there is no report to trust, it sends a short notice instead.
 
 ## Quick start
 
@@ -71,9 +71,10 @@ The file is `~/.config/market-brief/config.toml`, or `market-brief/config.toml` 
 | --- | --- |
 | `--offline` | Builds the report from a template, without calling the API |
 | `--out FILE` | Writes the report somewhere else |
-| `--telegram` | Also sends the report once verified; needs the two `telegram` settings |
+| `--send` | Sends the verified report to every configured channel; if verification fails or there is no report, sends a short notice instead |
+| `--telegram` | Sends the verified report only to Telegram, and never a notice |
 
-Exit codes: 0 when the report is written and verified, 1 when something failed, 2 for wrong usage.
+Exit codes: 0 when the report is written, verified and, if asked, sent; 1 when something failed, including one channel; 2 for wrong usage.
 
 ## Example output
 
@@ -180,7 +181,7 @@ src/market_brief/
   agent.py     the loop: call Claude, run tools, return results, stop at the limits
   offline.py   the template report
   verify.py    checks each figure against the tool results
-  report.py    footer, file names and Telegram-sized messages
+  report.py    footer, file names, notices and Telegram-sized messages
   cli.py       command-line interface
 tests/         offline tests with sample data and a fake API client
 ```
@@ -198,7 +199,7 @@ The tools return JSON with numbers as text, computed with `Decimal`. Annualizati
 
 ### Agent loop
 
-`agent.py` calls `messages.create` and runs the requested tools while `stop_reason` is `tool_use`. It uses `tool_choice: auto`, because recent models reject forced tool calls. The loop stops after 8 turns or 150,000 tokens. If the model is cut off, refuses or reaches a limit, no report is saved.
+`agent.py` calls `messages.create` and runs the requested tools while `stop_reason` is `tool_use`. It uses `tool_choice: auto`, because recent models reject forced tool calls. The loop stops after 8 turns or 150,000 tokens. If the model is cut off, refuses or reaches a limit, no report is saved. API errors are explained in the program's own words, never with the original answer.
 
 ## How verification works
 
@@ -209,7 +210,7 @@ The tools return JSON with numbers as text, computed with `Decimal`. Annualizati
 
 The comparison is strict on purpose. With `10.95` in the data, `10.9%`, `11%` and `-10.95%` all fail, and so does any abbreviated amount, such as `$5.75B` or `$10.95 billion`, because the tools never return amounts that way. Digits inside a timestamp are not evidence.
 
-If a figure has no match, the report is saved as `reports/YYYY-MM-DD.unverified.md` instead of the normal name, the figures are listed on stderr, the command exits with 1 and nothing is sent to Telegram.
+If a figure has no match, the report is saved as `reports/YYYY-MM-DD.unverified.md` instead of the normal name, the figures are listed on stderr and the command exits with 1. That report is never sent: `--send` sends a notice that says how many figures failed, without quoting them.
 
 ## Cost per report
 
@@ -230,10 +231,10 @@ Each run prints the tokens it used. The cost changes with the number of turns an
 
 ## Running on a schedule
 
-Example crontab line that writes and sends the brief every day at 13:00, after funding-scanner has collected its readings:
+Example crontab line that writes and sends the brief every day at 13:00, after funding-scanner has collected its readings and with the settings saved by `market-brief setup`:
 
 ```cron
-0 13 * * * cd ~/market-brief-agent && set -a && . ./.env && set +a && .venv/bin/market-brief run --db ../funding-scanner/funding.db --telegram
+0 13 * * * cd ~/market-brief-agent && .venv/bin/market-brief run --send
 ```
 
 ## Development
