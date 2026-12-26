@@ -66,6 +66,13 @@ SETTINGS = {
             r"-?[0-9]+|@[A-Za-z0-9_]+",
             "a numeric chat id or a public @channel name",
         ),
+        Setting(
+            "slack.webhook_url",
+            "SLACK_WEBHOOK_URL",
+            r"https://hooks\.slack\.com/[A-Za-z0-9/_-]+",
+            'an incoming webhook URL, which starts with "https://hooks.slack.com/"',
+            secret=True,
+        ),
     )
 }
 
@@ -165,6 +172,10 @@ def save_file(path: Path, values: Mapping[str, str]) -> None:
         with contextlib.suppress(OSError):
             os.unlink(temporary)
         raise
+
+
+def section_keys(section: str) -> list[str]:
+    return [key for key in SETTINGS if key.startswith(f"{section}.")]
 
 
 def problem(key: str, value: str) -> str | None:

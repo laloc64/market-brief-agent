@@ -4,7 +4,7 @@ import stat
 import warnings
 
 import pytest
-from conftest import API_KEY, BOT_TOKEN, assert_no_secrets
+from conftest import API_KEY, BOT_TOKEN, WEBHOOK, assert_no_secrets
 
 from market_brief.cli import main
 from market_brief.config import ConfigError, config_path, read_file, save_file
@@ -13,10 +13,19 @@ from market_brief.wizard import ask_hidden, run_setup
 OTHER_KEY = "sk-test-another-made-up-key-5678"
 
 
+def answers(db="", key="", model="", telegram=("",), slack=("",), save="y"):
+    """What the user types, in order. An empty answer accepts the value in brackets."""
+    return [str(db), key, model, *telegram, *slack, save]
+
+
+TELEGRAM = ("y", BOT_TOKEN, "42")
+SLACK = ("y", WEBHOOK)
+
+
 class Terminal:
     """Plays back typed answers and records the questions, visible and hidden."""
 
-    def __init__(self, *answers):
+    def __init__(self, answers):
         self.answers = list(answers)
         self.visible = []
         self.hidden = []
@@ -41,8 +50,8 @@ def setup(tmp_path, capsys):
     """Run the wizard with the given answers, checking that no output shows a secret."""
     env = {"XDG_CONFIG_HOME": str(tmp_path / "xdg")}
 
-    def command(*answers, extra_env=None):
-        terminal = Terminal(*answers)
+    def command(typed, extra_env=None):
+        terminal = Terminal(typed)
         command.code = run_setup({**env, **(extra_env or {})}, terminal.ask, terminal.ask_secret)
         assert terminal.answers == []
         command.terminal = terminal
@@ -55,7 +64,7 @@ def setup(tmp_path, capsys):
 
 
 def test_every_answer_is_saved(setup, db_path):
-    output = setup(str(db_path), API_KEY, "claude-other", "y", BOT_TOKEN, "42", "y")
+    output = setup(answers(db_path, API_KEY, "claude-other", TELEGRAM, SLACK))
     assert setup.code == 0
     assert read_file(setup.path) == {
         "db": str(db_path),
@@ -63,24 +72,27 @@ def test_every_answer_is_saved(setup, db_path):
         "model": "claude-other",
         "telegram.bot_token": BOT_TOKEN,
         "telegram.chat_id": "42",
+        "slack.webhook_url": WEBHOOK,
     }
     assert stat.S_IMODE(setup.path.stat().st_mode) == 0o600
     assert stat.S_IMODE(setup.path.parent.stat().st_mode) == 0o700
     assert "sk-...WXYZ" in output
     assert "...QRST" in output
+    assert "...KLMN" in output
     assert "Next: market-brief test" in output
 
 
 def test_secrets_are_asked_with_hidden_input(setup, db_path):
-    setup(str(db_path), API_KEY, "", "y", BOT_TOKEN, "42", "y")
+    setup(answers(db_path, API_KEY, telegram=TELEGRAM, slack=SLACK))
     assert [prompt.split(" (")[0].strip() for prompt in setup.terminal.hidden] == [
         "Claude API key",
         "Bot token",
+        "Incoming webhook URL",
     ]
 
 
 def test_everything_but_the_database_is_optional(setup, db_path):
-    output = setup(str(db_path), "", "", "", "")
+    output = setup(answers(db_path, save=""))
     assert read_file(setup.path) == {"db": str(db_path), "model": "claude-sonnet-5-6"}
     assert "not set" in output
     assert "Next: market-brief run" in output
@@ -92,7 +104,7 @@ def test_the_default_database_is_the_sibling_folder(setup, db_path, tmp_path, mo
     db_path.rename(sibling / "funding.db")
     (tmp_path / "market-brief-agent").mkdir()
     monkeypatch.chdir(tmp_path / "market-brief-agent")
-    setup("", "", "", "n", "y")
+    setup(answers())
     # The full path is saved, so the command works from any folder.
     assert read_file(setup.path)["db"] == str(sibling / "funding.db")
 
@@ -101,7 +113,7 @@ def test_a_wrong_database_is_asked_again(setup, db_path, tmp_path):
     other = tmp_path / "notes.txt"
     other.write_text("not a database, just some notes", encoding="utf-8")
     missing = tmp_path / "missing.db"
-    output = setup(str(missing), str(other), str(db_path), "", "", "n", "y")
+    output = setup([str(missing), str(other), *answers(db_path)])
     assert f"cannot open {missing}" in output
     assert f"{other} is not a funding-scanner database" in output
     assert not missing.exists()
@@ -110,39 +122,44 @@ def test_a_wrong_database_is_asked_again(setup, db_path, tmp_path):
 
 def test_the_database_is_not_modified(setup, db_path):
     before = hashlib.sha256(db_path.read_bytes()).hexdigest()
-    setup(str(db_path), "", "", "n", "y")
+    setup(answers(db_path))
     assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before
     assert [item.name for item in db_path.parent.glob("funding.db*")] == ["funding.db"]
 
 
 def test_wrong_values_are_asked_again_without_showing_them(setup, db_path):
     output = setup(
-        *(str(db_path), f" {BOT_TOKEN}", API_KEY, "two words", "claude-x"),
-        *("maybe", "y", API_KEY, BOT_TOKEN, "my chat", "42", "y"),
+        [
+            *(str(db_path), f" {BOT_TOKEN}", API_KEY, "two words", "claude-x"),
+            *("maybe", "y", API_KEY, BOT_TOKEN, "my chat", "42"),
+            *("y", WEBHOOK.replace("slack", "example"), WEBHOOK, "y"),
+        ]
     )
-    assert output.count("Not valid: expected") == 4
+    assert output.count("Not valid: expected") == 5
+    assert 'which starts with "https://hooks.slack.com/"' in output
     assert "Answer y or n" in output
     assert read_file(setup.path)["telegram.bot_token"] == BOT_TOKEN
+    assert read_file(setup.path)["slack.webhook_url"] == WEBHOOK
 
 
 def test_enter_keeps_what_was_saved(setup, db_path):
-    setup(str(db_path), API_KEY, "claude-x", "y", BOT_TOKEN, "42", "y")
+    setup(answers(db_path, API_KEY, "claude-x", TELEGRAM, SLACK))
     before = read_file(setup.path)
-    setup("", "", "", "", "", "", "")
+    setup(answers(telegram=("", "", ""), slack=("", "")))
     assert read_file(setup.path) == before
     assert "[sk-...WXYZ]" in setup.terminal.hidden[0]
 
 
 def test_a_saved_key_and_channel_can_be_removed(setup, db_path):
-    setup(str(db_path), API_KEY, "claude-x", "y", BOT_TOKEN, "42", "y")
-    setup("", "-", "", "n", "y")
+    setup(answers(db_path, API_KEY, "claude-x", TELEGRAM, SLACK))
+    setup(answers(key="-", telegram="n", slack="n"))
     assert read_file(setup.path) == {"db": str(db_path), "model": "claude-x"}
 
 
 @pytest.mark.parametrize("interruption", [KeyboardInterrupt, EOFError, "n"])
 def test_leaving_before_the_end_saves_nothing(setup, db_path, interruption):
     save_file(setup.path, {"anthropic_api_key": API_KEY})
-    output = setup(str(db_path), OTHER_KEY, "", "n", interruption)
+    output = setup(answers(db_path, OTHER_KEY, save=interruption))
     assert setup.code == 1
     assert "Nothing was saved" in output
     assert OTHER_KEY not in output
@@ -150,7 +167,7 @@ def test_leaving_before_the_end_saves_nothing(setup, db_path, interruption):
 
 
 def test_environment_variables_are_mentioned_but_not_saved(setup, db_path):
-    output = setup(str(db_path), "", "", "n", "y", extra_env={"ANTHROPIC_API_KEY": API_KEY})
+    output = setup(answers(db_path), extra_env={"ANTHROPIC_API_KEY": API_KEY})
     assert "ANTHROPIC_API_KEY is set in this terminal and is used instead" in output
     assert "anthropic_api_key" not in read_file(setup.path)
 

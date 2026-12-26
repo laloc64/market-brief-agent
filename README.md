@@ -15,7 +15,7 @@ Language models write good summaries but can misquote a number, and one wrong fi
 - **Read-only by construction:** SQLite is opened with `mode=ro`, and there is no free-form SQL and no order placement.
 - **Offline mode:** the same data in a fixed template, without an API key or any cost.
 - **Data health in every brief:** age of the last reading, missing values and whether funding-scanner's hash chain is intact.
-- **Optional delivery to Telegram**, only for verified reports. If there is no report to trust, it sends a short notice instead.
+- **Optional delivery to Telegram and Slack**, only for verified reports. If there is no report to trust, it sends a short notice instead.
 
 ## Quick start
 
@@ -39,7 +39,7 @@ market-brief setup
 market-brief run
 ```
 
-`setup` asks for the database, the Claude API key, the model and, if you want, a Telegram bot. It hides secrets while you type them and masks them in its summary.
+`setup` asks for the database, the Claude API key, the model and, if you want, a Telegram bot and a Slack [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks). It hides secrets while you type them and masks them in its summary.
 
 ### Configuration
 
@@ -52,6 +52,7 @@ Each setting comes from the first place that has it: an environment variable, th
 | `model` | `MARKET_BRIEF_MODEL` | `claude-sonnet-5-6` |
 | `telegram.bot_token` | `TELEGRAM_BOT_TOKEN` | |
 | `telegram.chat_id` | `TELEGRAM_CHAT_ID` | |
+| `slack.webhook_url` | `SLACK_WEBHOOK_URL` | |
 
 The file is `~/.config/market-brief/config.toml`, or `market-brief/config.toml` under `XDG_CONFIG_HOME` if that variable is set. **It stores the secrets in plain text**, protected only by its permissions: 600 for the file and 700 for its folder. To keep them out of it, skip those questions and use environment variables; `.env.example` lists them. Secrets are never printed in full or logged, and they are sent only to the service they belong to.
 
@@ -169,7 +170,7 @@ Verified figures: 90/90
 funding.db ──(mode=ro)──> ReadOnlyStore ──> 4 tools ──┬──> agent loop <──> Claude API
                                                       └──> offline template
                                                                  │
-          report + tool results ──> verify_figures ──> reports/YYYY-MM-DD.md ──> Telegram
+          report + tool results ──> verify_figures ──> reports/YYYY-MM-DD.md ──> channels
 ```
 
 ```text
@@ -179,14 +180,14 @@ src/market_brief/
   doctor.py    market-brief doctor
   schedule.py  market-brief schedule, with a systemd user timer
   debug.py     tracebacks for --debug, without secrets
-  channels.py  where reports are sent: Telegram
+  channels.py  where reports are sent: Telegram and Slack
   db.py        funding-scanner's store, reopened read-only
   tools.py     the four tools: schemas, input validation and execution
   prompts.py   system prompt and daily request
   agent.py     the loop: call Claude, run tools, return results, stop at the limits
   offline.py   the template report
   verify.py    checks each figure against the tool results
-  report.py    footer, file names, notices and Telegram-sized messages
+  report.py    footer, file names, notices and splitting of long messages
   cli.py       command-line interface
 tests/         offline tests with sample data and a fake API client
 ```

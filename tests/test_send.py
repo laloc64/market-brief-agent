@@ -7,6 +7,7 @@ from conftest import (
     API_KEY,
     BOT_TOKEN,
     NOW,
+    WEBHOOK,
     FakeClient,
     assert_no_secrets,
     reply,
@@ -15,7 +16,7 @@ from conftest import (
 )
 
 from market_brief import channels, cli
-from market_brief.channels import Channel, ChannelError, Telegram
+from market_brief.channels import Channel, Telegram
 
 GOOD = "# Brief\n\nBTC on binanceusdm pays 10.95% with $5,120,000,000 of open interest."
 BAD = "# Brief\n\nBTC pays 10.95% and ETH pays 77.7%."
@@ -32,9 +33,13 @@ class Broken(Channel):
 
     name = "Broken"
     section = "telegram"
+    limit = 4000
 
-    def send(self, text):
-        raise ChannelError("out of order")
+    def _send_message(self, message):
+        raise RuntimeError(f"raw details {BOT_TOKEN}")
+
+    def _reason(self, exc):
+        return "out of order"
 
 
 class Incomplete(Broken):
@@ -72,6 +77,22 @@ def test_a_verified_report_is_sent(send, telegram):
     assert send.messages[0].startswith(GOOD)
     assert send.messages[0].endswith("Verified figures: 2/2")
     assert "✓ Telegram: report sent" in send.out
+
+
+def test_every_configured_channel_gets_the_report(send, slack):
+    assert send(writes(GOOD), env={**ENV, "SLACK_WEBHOOK_URL": WEBHOOK}) == 0
+    ((url, payload),) = slack
+    assert url == WEBHOOK
+    assert payload["blocks"][0]["text"] == send.messages[0]
+    assert "✓ Telegram: report sent\n✓ Slack: report sent\n" in send.out
+
+
+def test_no_channel_gets_an_unverified_report(send, slack):
+    assert send(writes(BAD), env={**ENV, "SLACK_WEBHOOK_URL": WEBHOOK}) == 1
+    ((_, payload),) = slack
+    assert payload["text"] == "market-brief: 2026-12-10 failed verification"
+    assert payload["blocks"][0]["text"] == send.messages[0]
+    assert "77.7" not in str(payload) and "10.95" not in str(payload)
 
 
 def test_an_offline_report_can_be_sent_without_a_key(send):

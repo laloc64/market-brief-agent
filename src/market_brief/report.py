@@ -1,13 +1,10 @@
-"""Finish a report: verification footer, file name, notices and Telegram-sized messages."""
+"""Finish a report: verification footer, file name, notices and messages of a limited size."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from .verify import VerificationResult
-
-# Telegram accepts 4096 characters per message, counting some emoji as two.
-TELEGRAM_LIMIT = 4000
 
 
 def add_footer(report: str, result: VerificationResult) -> str:
@@ -46,7 +43,12 @@ def no_report_notice(day: str, reason: str) -> str:
     )
 
 
-def split_message(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
+def title(text: str) -> str:
+    """The first line, without the mark of a Markdown heading."""
+    return text.strip().partition("\n")[0].lstrip("# ")
+
+
+def split_message(text: str, limit: int) -> list[str]:
     """Split text into messages of at most ``limit`` characters, between lines when possible."""
     messages = []
     current = ""

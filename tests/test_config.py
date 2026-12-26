@@ -2,7 +2,7 @@ import stat
 import tomllib
 
 import pytest
-from conftest import API_KEY, BOT_TOKEN, assert_no_secrets
+from conftest import API_KEY, BOT_TOKEN, WEBHOOK, assert_no_secrets
 
 from market_brief import config as config_module
 from market_brief.config import (
@@ -23,6 +23,7 @@ SAVED = {
     "model": "claude-saved",
     "telegram.bot_token": BOT_TOKEN,
     "telegram.chat_id": "-100123",
+    "slack.webhook_url": WEBHOOK,
 }
 
 
@@ -127,7 +128,9 @@ def test_a_failed_save_keeps_the_old_file(path, monkeypatch):
 
 
 def test_the_file_is_plain_toml_without_empty_values(path):
-    save_file(path, {**SAVED, "telegram.bot_token": "", "telegram.chat_id": ""})
+    save_file(
+        path, {**SAVED, "telegram.bot_token": "", "telegram.chat_id": "", "slack.webhook_url": ""}
+    )
     assert tomllib.loads(path.read_text(encoding="utf-8")) == {
         "db": "/data/funding.db",
         "anthropic_api_key": API_KEY,
@@ -191,6 +194,7 @@ def test_a_config_never_prints_its_values(env, path):
     [
         (API_KEY, "sk-...WXYZ"),
         (BOT_TOKEN, "...QRST"),
+        (WEBHOOK, "...KLMN"),
         ("x" * 19, "********"),
         ("abcd efgh ijkl", "********"),
     ],
@@ -204,6 +208,7 @@ def test_only_secrets_are_masked():
         **SAVED,
         "anthropic_api_key": "sk-...WXYZ",
         "telegram.bot_token": "...QRST",
+        "slack.webhook_url": "...KLMN",
     }
     assert shown("anthropic_api_key", "") == "not set"
 
@@ -219,6 +224,15 @@ def test_only_secrets_are_masked():
         ("telegram.bot_token", "123:abc/../x"),
         ("telegram.chat_id", "my chat"),
         ("telegram.chat_id", "42\n"),
+        ("slack.webhook_url", "http://hooks.slack.com/services/T/B/x"),
+        ("slack.webhook_url", "https://hooks.slack.comx/services/T/B/x"),
+        ("slack.webhook_url", "https://hooks.slack.com.example.com/services/T/B/x"),
+        ("slack.webhook_url", "https://hooks.slack.com@example.com/services/T/B/x"),
+        ("slack.webhook_url", "https://example.com/https://hooks.slack.com/services/T/B/x"),
+        ("slack.webhook_url", "https://example.com/services/T/B/x"),
+        ("slack.webhook_url", "https://slack.com/services/T/B/x"),
+        ("slack.webhook_url", "https://hooks.slack.com/services/T/B/x y"),
+        ("slack.webhook_url", " https://hooks.slack.com/services/T/B/x"),
     ],
 )
 def test_wrong_values_are_described_but_not_repeated(key, value):

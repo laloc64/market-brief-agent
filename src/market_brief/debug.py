@@ -74,6 +74,7 @@ def _secrets(env: Mapping[str, str]) -> list[str]:
             for value in (env.get(setting.env, "").strip(), saved.get(key, "")):
                 forms |= {value, quote(value), quote(value, safe=""), repr(value)[1:-1]}
                 # Errors about a URL can quote only its path.
-                forms.add(urlsplit(value).path if value.startswith("https://") else value)
+                if value.startswith("https://") and len(path := urlsplit(value).path) > 1:
+                    forms.add(path)
     # Longest first, so that no part of a secret is left behind.
     return sorted(forms - {""}, key=len, reverse=True)

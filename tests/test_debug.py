@@ -7,7 +7,17 @@ from urllib.parse import quote
 import anthropic
 import httpx2
 import pytest
-from conftest import API_KEY, BOT_TOKEN, NOW, FakeClient, assert_no_secrets, reply, text, tool_use
+from conftest import (
+    API_KEY,
+    BOT_TOKEN,
+    NOW,
+    WEBHOOK,
+    FakeClient,
+    assert_no_secrets,
+    reply,
+    text,
+    tool_use,
+)
 
 from market_brief import channels, cli
 from market_brief.config import config_path, save_file
@@ -102,6 +112,16 @@ def test_a_channel_error_can_be_traced(command, monkeypatch):
     assert command.code == 1
     assert "OSError: https://api.telegram.org/bot[secret]/sendMessage" in screen
     assert "Traceback" not in command.out
+
+
+def test_the_path_of_a_webhook_is_hidden_too(command, monkeypatch):
+    def failing(*request):
+        path = WEBHOOK.removeprefix("https://hooks.slack.com")
+        raise ValueError(f"bad request line POST {path}, from {WEBHOOK!r}")
+
+    monkeypatch.setattr(channels, "post_json", failing)
+    screen = command("test", "--debug", env={"SLACK_WEBHOOK_URL": WEBHOOK})
+    assert "bad request line POST [secret], from '[secret]'" in screen
 
 
 def test_a_tool_that_cannot_read_the_data_can_be_traced(command, db_path):

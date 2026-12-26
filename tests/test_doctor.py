@@ -3,7 +3,7 @@ import sqlite3
 from datetime import timedelta
 
 import pytest
-from conftest import API_KEY, BOT_TOKEN, NOW, assert_no_secrets
+from conftest import API_KEY, BOT_TOKEN, NOW, WEBHOOK, assert_no_secrets
 from funding_scanner.storage import SnapshotStore
 
 from market_brief.cli import main
@@ -215,6 +215,22 @@ def test_mixed_sources_are_shown(doctor, settings):
     assert "telegram.bot_token from the environment, telegram.chat_id from config.toml" in output
 
 
-def test_nothing_is_sent(doctor, settings, telegram):
-    doctor(settings)
-    assert telegram == []
+def test_slack_is_checked(doctor, settings):
+    code, output = doctor({**settings, "slack.webhook_url": WEBHOOK})
+    assert code == 0
+    assert "✓ Slack: settings complete, from config.toml" in output
+
+
+@pytest.mark.parametrize("domain", ["example.com", "hooks.slack.com.example.com", "slack.com"])
+def test_a_webhook_of_another_domain_is_a_problem(doctor, settings, domain):
+    webhook = WEBHOOK.replace("hooks.slack.com", domain)
+    code, output = doctor({**settings, "slack.webhook_url": webhook})
+    assert code == 1
+    found = line(output, "Slack")
+    assert "✗ Slack: slack.webhook_url is not valid" in found
+    assert 'starts with "https://hooks.slack.com/"' in found
+
+
+def test_nothing_is_sent(doctor, settings, telegram, slack):
+    doctor({**settings, "slack.webhook_url": WEBHOOK})
+    assert telegram == slack == []

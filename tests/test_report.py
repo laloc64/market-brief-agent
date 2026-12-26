@@ -7,6 +7,7 @@ from market_brief.report import (
     no_report_notice,
     save_report,
     split_message,
+    title,
     unverified_notice,
     unverified_path,
 )
@@ -46,7 +47,7 @@ def test_an_unverified_report_never_uses_the_normal_name(tmp_path):
 
 
 def test_a_short_message_is_not_split():
-    assert split_message("one\n\ntwo\n") == ["one\n\ntwo"]
+    assert split_message("one\n\ntwo\n", limit=50) == ["one\n\ntwo"]
 
 
 def test_long_messages_are_split_between_lines():
@@ -63,7 +64,7 @@ def test_a_line_longer_than_the_limit_is_cut_without_losing_text():
 
 
 def test_blank_text_gives_no_messages():
-    assert split_message("\n\n") == []
+    assert split_message("\n\n", limit=50) == []
 
 
 def test_the_unverified_notice_counts_figures_without_quoting_them():
@@ -79,3 +80,8 @@ def test_the_no_report_notice_gives_the_reason():
     notice = no_report_notice("2026-12-24", "the database could not be read")
     assert notice.startswith("market-brief: there is no report for 2026-12-24\n")
     assert "Reason: the database could not be read." in notice
+
+
+@pytest.mark.parametrize("text", ["# Brief: today\n\nText.", "\nBrief: today", "Brief: today\nx"])
+def test_the_title_is_the_first_line(text):
+    assert title(text) == "Brief: today"

@@ -1,14 +1,18 @@
-"""Where reports are delivered. Every channel sends plain text and hides its credentials."""
+"""Where reports are delivered. Every channel hides its credentials and explains its failures."""
 
 from __future__ import annotations
 
+import json
+import time
 import urllib.error
+import urllib.request
 from abc import ABC, abstractmethod
+from typing import Any, ClassVar
 
 from funding_scanner.alerts import send_telegram
 
-from .config import SETTINGS, Config, problem
-from .report import split_message
+from .config import Config, problem, section_keys
+from .report import split_message, title
 
 
 class ChannelError(Exception):
@@ -16,11 +20,17 @@ class ChannelError(Exception):
 
 
 class Channel(ABC):
-    name: str
-    section: str  # its settings are the ones that start with "section."
+    name: ClassVar[str]
+    section: ClassVar[str]  # its settings are the ones that start with "section."
+    limit: ClassVar[int]  # characters per message
+    pause: ClassVar[float] = 0  # seconds between the messages of a long text
 
     def __init__(self, config: Config) -> None:
         self._config = config
+
+    @property
+    def keys(self) -> list[str]:
+        return section_keys(self.section)
 
     @property
     def is_configured(self) -> bool:
@@ -39,51 +49,104 @@ class Channel(ABC):
                 found.append(f"{key} is not valid: {wrong}")
         return found
 
-    @abstractmethod
     def send(self, text: str) -> None:
-        """Deliver the text or raise ``ChannelError``."""
+        """Deliver the text, in several messages if it is long, or raise ``ChannelError``."""
+        if self.problems:
+            raise ChannelError("; ".join(self.problems))
+        messages = split_message(text, self.limit)
+        for number, message in enumerate(messages, start=1):
+            if number > 1:
+                time.sleep(self.pause)
+            try:
+                self._send_message(message)
+            except Exception as exc:
+                # The original error can include credentials, such as a URL with a token.
+                part = f"message {number} of {len(messages)} failed: " if len(messages) > 1 else ""
+                raise ChannelError(part + self._reason(exc)) from None
 
-    @property
-    def keys(self) -> list[str]:
-        return [key for key in SETTINGS if key.startswith(f"{self.section}.")]
+    @abstractmethod
+    def _send_message(self, message: str) -> None:
+        """Send one message. Any exception means that it was not delivered."""
+
+    @abstractmethod
+    def _reason(self, exc: Exception) -> str:
+        """Explain a failure in our own words, without quoting the original error."""
 
 
 class Telegram(Channel):
     name = "Telegram"
     section = "telegram"
+    limit = 4000  # Telegram accepts 4096, counting some emoji as two
 
-    def send(self, text: str) -> None:
-        messages = split_message(text)
-        for number, message in enumerate(messages, start=1):
-            try:
-                send_telegram(
-                    self._config["telegram.bot_token"], self._config["telegram.chat_id"], message
-                )
-            except Exception as exc:
-                # The original error can include the URL, which has the token: never pass it on.
-                part = f"message {number} of {len(messages)} failed: " if len(messages) > 1 else ""
-                raise ChannelError(part + _telegram_reason(exc)) from None
+    def _send_message(self, message: str) -> None:
+        send_telegram(self._config["telegram.bot_token"], self._config["telegram.chat_id"], message)
 
-
-_TELEGRAM_REASONS = {
-    400: "the message was refused: check the chat id",
-    401: "the bot token was refused: copy it again from @BotFather",
-    403: "the bot cannot write to this chat: send it a message first, or add it to the group",
-    404: "the bot token was refused: copy it again from @BotFather",
-    429: "too many messages: try again in a few minutes",
-}
+    def _reason(self, exc: Exception) -> str:
+        token = "the bot token was refused: copy it again from @BotFather"
+        reasons = {
+            400: "the message was refused: check the chat id",
+            401: token,
+            403: "the bot cannot write to this chat: send it a message first, or add it to the "
+            "group",
+            404: token,
+        }
+        return _http_reason(exc, "api.telegram.org", reasons)
 
 
-def _telegram_reason(exc: Exception) -> str:
-    if isinstance(exc, urllib.error.HTTPError):
-        return _TELEGRAM_REASONS.get(exc.code, f"api.telegram.org answered HTTP {exc.code}")
-    if isinstance(exc, OSError):
-        return "could not connect to api.telegram.org"
-    return "the message was not accepted"
+class Slack(Channel):
+    name = "Slack"
+    section = "slack"
+    limit = 12_000  # of the "markdown" blocks of one message
+    pause = 1  # a webhook accepts one message per second
+
+    def _send_message(self, message: str) -> None:
+        # The block shows headings and tables. "text" is only for notifications.
+        summary = title(message).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        payload = {"text": summary, "blocks": [{"type": "markdown", "text": message}]}
+        post_json(self._config["slack.webhook_url"], payload)
+
+    def _reason(self, exc: Exception) -> str:
+        reasons = {
+            302: "there is no such webhook: check that the URL is complete",
+            400: "the message was refused",
+            403: "the webhook was refused: check it, or ask an admin of the workspace",
+            404: "the webhook does not work any more: create another one in Slack",
+            410: "the channel is archived: create a webhook for another one",
+        }
+        return _http_reason(exc, "hooks.slack.com", reasons)
 
 
-CHANNELS: tuple[type[Channel], ...] = (Telegram,)
+CHANNELS: tuple[type[Channel], ...] = (Telegram, Slack)
 
 
 def configured_channels(config: Config) -> list[Channel]:
     return [channel for kind in CHANNELS if (channel := kind(config)).is_configured]
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """A redirection could send the report to a host that is not allowed."""
+
+    def redirect_request(self, *args: Any) -> None:
+        return None
+
+
+def post_json(url: str, payload: dict[str, Any], timeout: float = 10.0) -> None:
+    """Any answer that is not a success raises an error."""
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.build_opener(_NoRedirects).open(request, timeout=timeout) as response:
+        response.read()
+
+
+def _http_reason(exc: Exception, host: str, reasons: dict[int, str]) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code == 429:
+            return "too many messages: try again in a few minutes"
+        return reasons.get(exc.code, f"{host} answered HTTP {exc.code}")
+    if isinstance(exc, OSError):
+        return f"could not connect to {host}"
+    return "the message was not accepted"

@@ -8,7 +8,7 @@ import warnings
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from .channels import configured_channels
+from .channels import CHANNELS, configured_channels
 from .config import (
     SETTINGS,
     ConfigError,
@@ -17,6 +17,7 @@ from .config import (
     problem,
     read_file,
     save_file,
+    section_keys,
     shown,
 )
 from .db import ReadOnlyStore, StoreError
@@ -24,6 +25,12 @@ from .db import ReadOnlyStore, StoreError
 Ask = Callable[[str], str]
 
 REMOVE = "-"
+
+LABELS = {
+    "telegram.bot_token": "Bot token",
+    "telegram.chat_id": "Chat id",
+    "slack.webhook_url": "Incoming webhook URL",
+}
 
 
 def ask_hidden(prompt: str) -> str:
@@ -71,11 +78,13 @@ def _ask_everything(saved: Mapping[str, str], ask: Ask, ask_secret: Ask) -> dict
         ),
         "model": _ask_value("model", "Claude model", saved, ask),
     }
-    if _yes_or_no("Send reports to Telegram?", bool(saved.get("telegram.bot_token")), ask):
-        values["telegram.bot_token"] = _ask_value(
-            "telegram.bot_token", "  Bot token", saved, ask_secret
-        )
-        values["telegram.chat_id"] = _ask_value("telegram.chat_id", "  Chat id", saved, ask)
+    for channel in CHANNELS:
+        keys = section_keys(channel.section)
+        # Answering no removes the saved settings of the channel.
+        if _yes_or_no(f"Send reports by {channel.name}?", any(map(saved.get, keys)), ask):
+            for key in keys:
+                asker = ask_secret if SETTINGS[key].secret else ask
+                values[key] = _ask_value(key, f"  {LABELS[key]}", saved, asker)
     return values
 
 

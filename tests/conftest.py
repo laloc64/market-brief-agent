@@ -30,7 +30,8 @@ SCAN_TIMES = (NOW - timedelta(hours=30), NOW - timedelta(hours=2), NOW)
 # Made-up secrets, long enough to be masked instead of hidden. No output may contain them.
 API_KEY = "sk-test-not-a-real-key-WXYZ"
 BOT_TOKEN = "123456789:test-not-a-real-token-QRST"
-SECRETS = (API_KEY, BOT_TOKEN)
+WEBHOOK = "https://hooks.slack.com/services/test/not-a-real-webhook-KLMN"
+SECRETS = (API_KEY, BOT_TOKEN, WEBHOOK)
 
 SnapshotFactory = Callable[[datetime], list[FundingSnapshot]]
 
@@ -49,6 +50,7 @@ def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathF
         raise AssertionError("tests must not run other programs, such as systemctl")
 
     monkeypatch.setattr(subprocess, "run", refuse_program)
+    monkeypatch.setattr(channels.time, "sleep", lambda seconds: None)
     for name in ("XDG_CONFIG_HOME", *(setting.env for setting in SETTINGS.values())):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
@@ -56,6 +58,7 @@ def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathF
 
 def assert_no_secrets(*outputs: str) -> None:
     for output in outputs:
+        assert "not-a-real" not in output  # the middle of every made-up secret
         for secret in SECRETS:
             # The masked form shows the last 4 characters, so look for anything longer.
             assert secret[4:-4] not in output
@@ -107,6 +110,14 @@ def telegram(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
     """Replace the Telegram sender with a list of (token, chat id, text)."""
     sent: list[tuple[str, str, str]] = []
     monkeypatch.setattr(channels, "send_telegram", lambda *message: sent.append(message))
+    return sent
+
+
+@pytest.fixture
+def slack(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    """Replace the Slack request with a list of (URL, payload)."""
+    sent: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(channels, "post_json", lambda *request: sent.append(request))
     return sent
 
 

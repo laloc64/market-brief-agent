@@ -1,13 +1,15 @@
+import email.message
 import io
 import json
 import urllib.request
+import urllib.response
 from urllib.error import HTTPError, URLError
 
 import pytest
-from conftest import API_KEY, BOT_TOKEN, assert_no_secrets
+from conftest import API_KEY, BOT_TOKEN, WEBHOOK, assert_no_secrets
 
 from market_brief import channels
-from market_brief.channels import ChannelError, Telegram, configured_channels
+from market_brief.channels import ChannelError, Slack, Telegram, configured_channels
 from market_brief.cli import main
 from market_brief.config import load_config
 
@@ -136,3 +138,119 @@ def test_the_test_command_does_not_use_a_half_configured_channel(telegram, capsy
 def test_the_test_command_needs_a_channel(capsys):
     assert main(["test"], {"ANTHROPIC_API_KEY": API_KEY}) == 2
     assert "no channel is configured: run `market-brief setup`" in capsys.readouterr().err
+
+
+SLACK = {"SLACK_WEBHOOK_URL": WEBHOOK}
+OTHER_HOST = "https://example.com/stolen"
+
+
+@pytest.fixture
+def https(monkeypatch):
+    """Answer HTTPS requests with the given status and record them."""
+    requests = []
+
+    def install(code, **headers):
+        def https_open(handler, request):
+            requests.append(request)
+            fields = email.message.Message()
+            for name, value in headers.items():
+                fields[name] = value
+            body = io.BytesIO(b"raw answer")
+            answer = urllib.response.addinfourl(body, fields, request.full_url, code)
+            answer.msg = "raw reason"
+            return answer
+
+        monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", https_open)
+        return requests
+
+    return install
+
+
+def test_slack_gets_a_markdown_block_and_a_plain_summary(https):
+    requests = https(200)
+    Slack(load_config(SLACK)).send("# Brief <b> & more\n\n| a | b |\n|---|---|\n| 1 | 2 |")
+    (request,) = requests
+    assert (request.full_url, request.method) == (WEBHOOK, "POST")
+    assert request.get_header("Content-type") == "application/json"
+    assert json.loads(request.data) == {
+        # Slack reads &, < and > as control characters here, but not in the block.
+        "text": "Brief &lt;b&gt; &amp; more",
+        "blocks": [
+            {
+                "type": "markdown",
+                "text": "# Brief <b> & more\n\n| a | b |\n|---|---|\n| 1 | 2 |",
+            }
+        ],
+    }
+
+
+def test_slack_waits_between_the_messages_of_a_long_text(slack, monkeypatch):
+    pauses = []
+    monkeypatch.setattr(channels.time, "sleep", pauses.append)
+    text = "\n".join(f"line {number}" for number in range(3000))
+    Slack(load_config(SLACK)).send(text)
+    parts = [payload["blocks"][0]["text"] for _, payload in slack]
+    assert "\n".join(parts) == text
+    assert all(len(part) <= 12_000 for part in parts)
+    assert pauses == [1] * (len(parts) - 1) != []
+
+
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_slack_redirections_are_not_followed(https, code):
+    requests = https(code, Location=OTHER_HOST)
+    with pytest.raises(ChannelError):
+        Slack(load_config(SLACK)).send("hello")
+    assert [request.host for request in requests] == ["hooks.slack.com"]
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        (302, "there is no such webhook"),
+        (307, "hooks.slack.com answered HTTP 307"),
+        (400, "the message was refused"),
+        (403, "the webhook was refused"),
+        (404, "the webhook does not work any more"),
+        (410, "the channel is archived"),
+        (429, "too many messages"),
+        (500, "hooks.slack.com answered HTTP 500"),
+    ],
+)
+def test_slack_failures_are_explained_without_secrets(https, code, reason, capsys):
+    https(code)
+    assert main(["test"], SLACK) == 1
+    output = capsys.readouterr()
+    assert output.out.startswith(f"✗ Slack: {reason}")
+    assert "raw" not in output.out + output.err
+    assert_no_secrets(output.out, output.err)
+
+
+@pytest.mark.parametrize("error", [URLError(WEBHOOK), TimeoutError(WEBHOOK), OSError(WEBHOOK)])
+def test_slack_connection_failures_hide_the_webhook(monkeypatch, error):
+    def failing(*request):
+        raise error
+
+    monkeypatch.setattr(channels, "post_json", failing)
+    with pytest.raises(ChannelError, match="could not connect to hooks.slack.com") as caught:
+        Slack(load_config(SLACK)).send("hello")
+    assert_no_secrets(str(caught.value))
+    assert caught.value.__suppress_context__
+
+
+def test_a_webhook_of_another_domain_is_never_used(https, capsys):
+    requests = https(200)
+    env = {"SLACK_WEBHOOK_URL": WEBHOOK.replace("slack.com", "slack.com.example.com")}
+    assert main(["test"], env) == 1
+    output = capsys.readouterr().out
+    assert "✗ Slack: slack.webhook_url is not valid" in output
+    assert_no_secrets(output)
+    assert requests == []
+
+
+def test_the_test_command_tries_every_channel(telegram, slack, capsys):
+    assert main(["test"], {**TELEGRAM, **SLACK}) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "✓ Telegram: test message sent",
+        "✓ Slack: test message sent",
+    ]
+    assert len(telegram) == len(slack) == 1

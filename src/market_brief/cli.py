@@ -296,8 +296,6 @@ def _deliver(channels: Sequence[Channel], text: str, done: str) -> bool:
     all_sent = True
     for channel in channels:
         try:
-            if channel.problems:
-                raise ChannelError("; ".join(channel.problems))
             channel.send(text)
         except ChannelError as exc:
             logger.debug("%s failed", channel.name, exc_info=True)
