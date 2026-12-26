@@ -193,9 +193,20 @@ If a figure has no match, the report is saved as `reports/YYYY-MM-DD.unverified.
 
 ## Cost per report
 
-**Pending:** this will be measured with a real run. `--offline` costs nothing.
+**About $0.04 per report** with the default model, `claude-sonnet-5-6`. `--offline` costs nothing.
 
-Each run prints the tokens it used. For reference, `claude-sonnet-5-6` costs $2 per million input tokens and $10 per million output tokens, and input read from the prompt cache costs $0.10 per million ([pricing](https://platform.claude.com/docs/en/about-claude/pricing), December 2026).
+This comes from one real run on 2026-12-26, which took 2 turns and had 92/92 figures verified:
+
+| Tokens | Count | Price per million | Cost |
+|---|---:|---:|---:|
+| Input, not read from cache | 6,594 | $2.50 | $0.0165 |
+| Input, read from cache | 2,225 | $0.10 | $0.0002 |
+| Output | 2,191 | $10.00 | $0.0219 |
+| **Total** | | | **$0.0386** |
+
+Prices are from Anthropic's [pricing page](https://platform.claude.com/docs/en/about-claude/pricing), read on 2026-12-26. The first row uses the price of writing to the 5-minute cache, because the program does not count cache writes separately. At the normal input price of $2.00, the total would be $0.0353, so the real cost is between the two.
+
+Each run prints the tokens it used. The cost changes with the number of turns and the length of the report.
 
 ## Running on a schedule
 
