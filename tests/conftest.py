@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import socket
+import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -36,13 +37,18 @@ SnapshotFactory = Callable[[datetime], list[FundingSnapshot]]
 
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
-    """Make any connection attempt fail, and hide the real settings from the tests."""
+    """Block connections and other programs, and hide the real settings from the tests."""
 
     def refuse(*args: object) -> None:
         raise AssertionError("tests must not use the network")
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
+
+    def refuse_program(*args: object, **kwargs: object) -> None:
+        raise AssertionError("tests must not run other programs, such as systemctl")
+
+    monkeypatch.setattr(subprocess, "run", refuse_program)
     for name in ("XDG_CONFIG_HOME", *(setting.env for setting in SETTINGS.values())):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))

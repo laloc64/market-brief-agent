@@ -104,13 +104,14 @@ class Config:
         return Path(self["db"]).expanduser()
 
 
+def config_home(env: Mapping[str, str]) -> Path:
+    """``XDG_CONFIG_HOME``, or ``~/.config``. The XDG specification ignores relative paths."""
+    folder = Path(env.get("XDG_CONFIG_HOME", ""))
+    return folder if folder.is_absolute() else Path.home() / ".config"
+
+
 def config_path(env: Mapping[str, str]) -> Path:
-    """``market-brief/config.toml`` inside ``XDG_CONFIG_HOME``, or inside ``~/.config``."""
-    base = Path(env.get("XDG_CONFIG_HOME", ""))
-    # The XDG specification says to ignore a relative path.
-    if not base.is_absolute():
-        base = Path.home() / ".config"
-    return base / "market-brief" / "config.toml"
+    return config_home(env) / "market-brief" / "config.toml"
 
 
 def load_config(env: Mapping[str, str]) -> Config:

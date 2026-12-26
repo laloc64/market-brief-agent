@@ -1,4 +1,4 @@
-"""Command line: ``market-brief setup``, ``test``, ``doctor``, ``run`` and ``tools``."""
+"""Command line: the ``market-brief`` program and its subcommands."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
@@ -14,6 +15,7 @@ from pathlib import Path
 
 import anthropic
 
+from . import schedule
 from .agent import AgentError, ClaudeClient, run_agent
 from .channels import Channel, ChannelError, Telegram, configured_channels
 from .config import DEFAULT_DB, Config, ConfigError, load_config
@@ -52,6 +54,13 @@ def _hours(value: str) -> int:
     if not value.isdecimal() or not 1 <= int(value) <= MAX_HOURS:
         raise argparse.ArgumentTypeError(f"must be a whole number from 1 to {MAX_HOURS}")
     return int(value)
+
+
+def _time(value: str) -> str:
+    match = re.fullmatch(r"([01]?[0-9]|2[0-3]):([0-5][0-9])", value)
+    if not match:
+        raise argparse.ArgumentTypeError("must be a time from 00:00 to 23:59, such as 08:10")
+    return f"{int(match[1]):02}:{match[2]}"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -121,6 +130,20 @@ def build_parser() -> argparse.ArgumentParser:
     delivery.add_argument(
         "--telegram", action="store_true", help="send the brief only to Telegram once verified"
     )
+    schedule_command = commands.add_parser(
+        "schedule",
+        help="write and send the brief every day at the same time",
+        description="Install a systemd user timer that runs `market-brief run --send` once a "
+        "day. It uses the settings saved by `market-brief setup`, because it does not see the "
+        "variables of your terminal, and saves the reports under the folder where you run this. "
+        "If the computer is off at that time, it runs when it is on again.",
+    )
+    action = schedule_command.add_mutually_exclusive_group(required=True)
+    action.add_argument(
+        "--time", type=_time, metavar="HH:MM", help="install or change it; local time, 24 hours"
+    )
+    action.add_argument("--off", action="store_true", help="remove it")
+    action.add_argument("--status", action="store_true", help="show the next run")
     commands.add_parser("tools", parents=[shared], help="print the output of every tool")
     return parser
 
@@ -150,6 +173,10 @@ def _command(
             if not is_interactive():
                 raise UsageError("setup asks questions, so it needs an interactive terminal")
             return run_setup(env)
+        if args.command == "schedule":
+            if args.time:
+                return schedule.install(args.time, env)
+            return schedule.remove(env) if args.off else schedule.status()
         if args.command == "doctor":
             return run_doctor(env, now)
         config = load_config(env)
@@ -164,7 +191,7 @@ def _command(
     except ConfigError as exc:
         logger.debug("the configuration could not be read", exc_info=True)
         return _fail(str(exc), 2)
-    except (StoreError, OfflineError, AgentError, OSError) as exc:
+    except (StoreError, OfflineError, AgentError, schedule.ScheduleError, OSError) as exc:
         logger.debug("the command failed", exc_info=True)
         return _fail(str(exc))
     except Exception as exc:

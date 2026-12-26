@@ -63,6 +63,7 @@ The file is `~/.config/market-brief/config.toml`, or `market-brief/config.toml` 
 | `market-brief test` | Sends a test message to every configured channel and says which ones worked, without calling Claude |
 | `market-brief doctor` | Checks the configuration, its permissions, the database, the API key and the channels, and says how to fix each problem |
 | `market-brief run` | Writes the brief to `reports/YYYY-MM-DD.md` (UTC date) |
+| `market-brief schedule --time HH:MM` | Runs `run --send` every day at that time; `--status` shows the next run and `--off` removes it |
 | `market-brief tools` | Prints the output of every tool, for debugging |
 
 `run` and `tools` accept `--db PATH`, which wins over the configured database, and `--hours N`, the funding history window from 1 to 168 (default 24). `run` also accepts:
@@ -176,6 +177,7 @@ src/market_brief/
   config.py    settings: environment, then config.toml, then defaults
   wizard.py    market-brief setup
   doctor.py    market-brief doctor
+  schedule.py  market-brief schedule, with a systemd user timer
   debug.py     tracebacks for --debug, without secrets
   channels.py  where reports are sent: Telegram
   db.py        funding-scanner's store, reopened read-only
@@ -234,10 +236,20 @@ Each run prints the tokens it used. The cost changes with the number of turns an
 
 ## Running on a schedule
 
-Example crontab line that writes and sends the brief every day at 13:00, after funding-scanner has collected its readings and with the settings saved by `market-brief setup`:
+On Linux with systemd, one command writes and sends the brief every day at the same local time:
+
+```bash
+market-brief schedule --time 08:10
+market-brief schedule --status      # next run, and the result of the last one
+market-brief schedule --off
+```
+
+It installs a user timer that runs `market-brief run --send` with the settings saved by `market-brief setup`; the timer does not see the variables of your terminal. Reports are saved under the folder where you ran the command. If the computer was off at that time, the brief is written when it is on again. The timer needs an open session unless lingering is enabled, and the command says how to enable it.
+
+Choose a time a few minutes after funding-scanner collects its readings. Without systemd, use cron:
 
 ```cron
-0 13 * * * cd ~/market-brief-agent && .venv/bin/market-brief run --send
+10 8 * * * cd ~/market-brief-agent && .venv/bin/market-brief run --send
 ```
 
 ## Development
