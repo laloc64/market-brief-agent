@@ -11,7 +11,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 # funding-scanner is not on PyPI: install it first with `pip install -e ../funding-scanner`.
-dependencies = ["anthropic>=2.25,<3", "funding-scanner>=0.1,<0.2"]
+dependencies = ["anthropic>=2.25,<3", "funding-scanner>=0.1,<0.2", "tomli-w>=1,<2"]
 keywords = ["crypto", "funding rate", "open interest", "claude", "ai agent"]
 classifiers = [
     "Programming Language :: Python :: 3",

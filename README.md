@@ -32,32 +32,46 @@ funding-scanner --db ../funding-scanner/funding.db scan      # collect at least 
 market-brief run --db ../funding-scanner/funding.db --offline
 ```
 
-To let Claude write the brief, set your API key and drop `--offline`:
+To let Claude write the brief, save your settings once and drop the options:
 
 ```bash
-cp .env.example .env          # then fill in ANTHROPIC_API_KEY
-set -a; source .env; set +a
-market-brief run --db ../funding-scanner/funding.db
+market-brief setup
+market-brief run
 ```
 
-The key is read only from the environment. It is never printed, logged or stored, and `.env` is ignored by Git.
+`setup` asks for the database, the Claude API key, the model and, if you want, a Telegram bot. It hides secrets while you type them and masks them in its summary.
+
+### Configuration
+
+Each setting comes from the first place that has it: an environment variable, the configuration file, or the default.
+
+| Setting | Environment variable | Default |
+| --- | --- | --- |
+| `db` | `MARKET_BRIEF_DB` | `../funding-scanner/funding.db` |
+| `anthropic_api_key` | `ANTHROPIC_API_KEY` | |
+| `model` | `MARKET_BRIEF_MODEL` | `claude-sonnet-5-6` |
+| `telegram.bot_token` | `TELEGRAM_BOT_TOKEN` | |
+| `telegram.chat_id` | `TELEGRAM_CHAT_ID` | |
+
+The file is `~/.config/market-brief/config.toml`, or `market-brief/config.toml` under `XDG_CONFIG_HOME` if that variable is set. **It stores the secrets in plain text**, protected only by its permissions: 600 for the file and 700 for its folder. To keep them out of it, skip those questions and use environment variables; `.env.example` lists them. Secrets are never printed in full or logged, and they are sent only to the service they belong to.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `market-brief run --db PATH` | Writes the brief to `reports/YYYY-MM-DD.md` (UTC date) |
-| `market-brief tools --db PATH` | Prints the output of every tool, for debugging |
+| `market-brief setup` | Asks for the settings and saves them |
+| `market-brief run` | Writes the brief to `reports/YYYY-MM-DD.md` (UTC date) |
+| `market-brief tools` | Prints the output of every tool, for debugging |
 
-Both accept `--hours N`, the funding history window from 1 to 168 (default 24). `run` also accepts:
+`run` and `tools` accept `--db PATH`, which wins over the configured database, and `--hours N`, the funding history window from 1 to 168 (default 24). `run` also accepts:
 
 | Option | Effect |
 | --- | --- |
 | `--offline` | Builds the report from a template, without calling the API |
 | `--out FILE` | Writes the report somewhere else |
-| `--telegram` | Also sends the report once verified; needs `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` |
+| `--telegram` | Also sends the report once verified; needs the two `telegram` settings |
 
-`MARKET_BRIEF_MODEL` changes the model (default `claude-sonnet-5-6`). Exit codes: 0 when the report is written and verified, 1 when something failed, 2 for wrong usage.
+Exit codes: 0 when the report is written and verified, 1 when something failed, 2 for wrong usage.
 
 ## Example output
 
@@ -154,6 +168,8 @@ funding.db ──(mode=ro)──> ReadOnlyStore ──> 4 tools ──┬──>
 
 ```text
 src/market_brief/
+  config.py    settings: environment, then config.toml, then defaults
+  wizard.py    market-brief setup
   db.py        funding-scanner's store, reopened read-only
   tools.py     the four tools: schemas, input validation and execution
   prompts.py   system prompt and daily request

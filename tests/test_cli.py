@@ -1,9 +1,19 @@
 import sqlite3
 
 import pytest
-from conftest import NOW, FakeClient, reply, text, tool_use
+from conftest import (
+    API_KEY,
+    BOT_TOKEN,
+    NOW,
+    FakeClient,
+    assert_no_secrets,
+    reply,
+    text,
+    tool_use,
+)
 
-from market_brief.cli import main
+from market_brief.cli import main, make_client
+from market_brief.config import save_file
 
 SECRET = "sk-ant-secret"
 TELEGRAM = {"TELEGRAM_BOT_TOKEN": "bot-token", "TELEGRAM_CHAT_ID": "42"}
@@ -78,6 +88,70 @@ def test_the_model_comes_from_the_environment(run):
     assert client.requests[0]["model"] == "claude-other"
 
 
+@pytest.fixture
+def saved(db_path, tmp_path):
+    """An environment that has only a configuration file, with every setting."""
+    save_file(
+        tmp_path / "xdg" / "market-brief" / "config.toml",
+        {
+            "db": str(db_path),
+            "anthropic_api_key": API_KEY,
+            "model": "claude-saved",
+            "telegram.bot_token": BOT_TOKEN,
+            "telegram.chat_id": "42",
+        },
+    )
+    return {"XDG_CONFIG_HOME": str(tmp_path / "xdg")}
+
+
+def test_run_works_with_only_the_configuration_file(saved, capsys):
+    client, keys, sent = writes(GOOD), [], []
+    code = main(
+        ["run", "--telegram"],
+        env=saved,
+        client_factory=lambda key: keys.append(key) or client,
+        sender=lambda *message: sent.append(message),
+        now=NOW,
+    )
+    assert code == 0
+    assert keys == [API_KEY]
+    assert client.requests[0]["model"] == "claude-saved"
+    assert [message[:2] for message in sent] == [(BOT_TOKEN, "42")]
+    output = capsys.readouterr()
+    assert_no_secrets(output.out, output.err, sent[0][2])
+
+
+def test_the_environment_wins_over_the_configuration_file(saved):
+    client, keys = writes(GOOD), []
+    env = {**saved, "ANTHROPIC_API_KEY": SECRET, "MARKET_BRIEF_MODEL": "claude-env"}
+    assert main(["run"], env, lambda key: keys.append(key) or client, now=NOW) == 0
+    assert keys == [SECRET]
+    assert client.requests[0]["model"] == "claude-env"
+
+
+def test_the_db_option_wins_over_everything(saved, capsys):
+    env = {**saved, "MARKET_BRIEF_DB": "from-env.db"}
+    assert main(["tools", "--db", "from-option.db"], env, now=NOW) == 1
+    assert "cannot open from-option.db" in capsys.readouterr().err
+
+
+def test_a_broken_configuration_file_is_a_usage_error(tmp_path, capsys):
+    path = tmp_path / "market-brief" / "config.toml"
+    path.parent.mkdir()
+    path.write_text(f"anthropic_api_key = {API_KEY}\n", encoding="utf-8")
+    assert main(["run", "--offline"], env={"XDG_CONFIG_HOME": str(tmp_path)}, now=NOW) == 2
+    output = capsys.readouterr()
+    assert "not valid TOML (line 1)" in output.err
+    assert_no_secrets(output.out, output.err)
+
+
+def test_the_key_only_goes_to_the_claude_api(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://example.invalid")
+    client = make_client(API_KEY)
+    assert client.base_url.host == "api.anthropic.com"
+    assert client.base_url.scheme == "https"
+
+
 def test_an_invented_figure_fails_the_run(run, workdir, capsys):
     env = {"ANTHROPIC_API_KEY": SECRET, **TELEGRAM}
     assert run("--telegram", env=env, client=writes(BAD)) == 1
@@ -97,7 +171,7 @@ def test_an_agent_error_writes_no_report(run, workdir, capsys):
 
 def test_a_missing_key_is_a_usage_error(run, capsys):
     assert run(env={"ANTHROPIC_API_KEY": "  "}) == 2
-    assert "ANTHROPIC_API_KEY is not set" in capsys.readouterr().err
+    assert "there is no Claude API key" in capsys.readouterr().err
 
 
 def test_telegram_receives_the_verified_report(run, workdir):

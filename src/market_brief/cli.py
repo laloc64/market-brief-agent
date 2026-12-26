@@ -1,4 +1,4 @@
-"""Command line: ``market-brief run`` and ``market-brief tools``."""
+"""Command line: ``market-brief setup``, ``run`` and ``tools``."""
 
 from __future__ import annotations
 
@@ -11,21 +11,26 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import anthropic
-from funding_scanner.alerts import Sender, send_telegram, telegram_credentials
+from funding_scanner.alerts import Sender, send_telegram
 
-from .agent import DEFAULT_MODEL, AgentError, ClaudeClient, run_agent
+from .agent import AgentError, ClaudeClient, run_agent
+from .config import DEFAULT_DB, Config, ConfigError, load_config
 from .db import ReadOnlyStore, StoreError
 from .offline import TOP_N, OfflineError, build_offline_report
 from .report import add_footer, save_report, split_message
 from .tools import BASES, MAX_HOURS, Toolbox
 from .verify import verify_figures
+from .wizard import is_interactive, run_setup
 
 ClientFactory = Callable[[str], ClaudeClient]
 
+CLAUDE_API = "https://api.anthropic.com"
+
 
 def make_client(api_key: str) -> ClaudeClient:
-    # The key is passed explicitly so the SDK never falls back to other credentials.
-    return anthropic.Anthropic(api_key=api_key)
+    # Both are explicit so the SDK never falls back to other credentials, and never sends the key
+    # to the host in ANTHROPIC_BASE_URL.
+    return anthropic.Anthropic(api_key=api_key, base_url=CLAUDE_API)
 
 
 def _hours(value: str) -> int:
@@ -43,7 +48,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument(
-        "--db", type=Path, required=True, help="funding-scanner database, opened read-only"
+        "--db",
+        type=Path,
+        help="funding-scanner database, opened read-only "
+        f"(default: the one chosen in setup, or {DEFAULT_DB})",
     )
     shared.add_argument(
         "--hours",
@@ -52,6 +60,14 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"funding history window, 1 to {MAX_HOURS} (default: %(default)s)",
     )
 
+    commands.add_parser(
+        "setup",
+        help="choose the database, API key, model and channels",
+        description="Ask for the database, the Claude API key, the model and where to send the "
+        "reports, and save the answers in ~/.config/market-brief/config.toml (or under "
+        "XDG_CONFIG_HOME), readable only by you. Run it again to change something. "
+        "Environment variables win over the file.",
+    )
     run_command = commands.add_parser("run", parents=[shared], help="write the brief")
     run_command.add_argument(
         "--offline", action="store_true", help="use a template instead of the Claude API"
@@ -78,9 +94,17 @@ def main(
     env = os.environ if env is None else env
     now = now or datetime.now(UTC)
     try:
+        if args.command == "setup":
+            if not is_interactive():
+                return _fail("setup asks questions, so it needs an interactive terminal", 2)
+            return run_setup(env)
+        config = load_config(env)
+        args.db = args.db or config.db
         if args.command == "tools":
             return _tools(args, now)
-        return _run(args, env, client_factory, sender, now)
+        return _run(args, config, client_factory, sender, now)
+    except ConfigError as exc:
+        return _fail(str(exc), 2)
     except (StoreError, OfflineError, AgentError, OSError) as exc:
         return _fail(str(exc))
 
@@ -92,18 +116,26 @@ def _fail(message: str, code: int = 1) -> int:
 
 def _run(
     args: argparse.Namespace,
-    env: Mapping[str, str],
+    config: Config,
     client_factory: ClientFactory,
     sender: Sender,
     now: datetime,
 ) -> int:
     # Check everything that can be wrong before spending API credits.
-    api_key = env.get("ANTHROPIC_API_KEY", "").strip()
+    api_key = config["anthropic_api_key"]
     if not args.offline and not api_key:
-        return _fail("ANTHROPIC_API_KEY is not set (use --offline to run without the API)", 2)
-    credentials = telegram_credentials(env)
-    if args.telegram and credentials is None:
-        return _fail("--telegram needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID", 2)
+        return _fail(
+            "there is no Claude API key: run `market-brief setup`, set ANTHROPIC_API_KEY, "
+            "or use --offline to run without the API",
+            2,
+        )
+    credentials = (config["telegram.bot_token"], config["telegram.chat_id"])
+    if args.telegram and not all(credentials):
+        return _fail(
+            "--telegram needs a bot token and a chat id: run `market-brief setup`, "
+            "or set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID",
+            2,
+        )
     out = args.out or Path("reports") / f"{now:%Y-%m-%d}.md"
     if out.resolve() == args.db.resolve():
         return _fail("--out cannot be the database", 2)
@@ -113,7 +145,7 @@ def _run(
         if args.offline:
             report, tool_results = build_offline_report(toolbox, args.hours)
         else:
-            model = env.get("MARKET_BRIEF_MODEL", "").strip() or DEFAULT_MODEL
+            model = config["model"]
             outcome = run_agent(client_factory(api_key), toolbox, now, args.hours, model)
             report, tool_results = outcome.report, outcome.tool_results
             print(

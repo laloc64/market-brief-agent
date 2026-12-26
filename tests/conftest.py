@@ -16,6 +16,8 @@ from funding_scanner.exchanges import perp_symbol, snapshot_from_ccxt
 from funding_scanner.models import FundingSnapshot
 from funding_scanner.storage import SnapshotStore
 
+from market_brief.config import SETTINGS
+
 # Copy of funding-scanner's sample data. Hyperliquid has no open interest in it.
 SAMPLE = Path(__file__).parent / "fixtures" / "ccxt_responses.json"
 EXCHANGES = ("binanceusdm", "bybit", "okx", "hyperliquid")
@@ -23,19 +25,34 @@ BASES = ("BTC", "ETH", "SOL")
 NOW = datetime(2026, 12, 10, 21, 0, tzinfo=UTC)
 SCAN_TIMES = (NOW - timedelta(hours=30), NOW - timedelta(hours=2), NOW)
 
+# Made-up secrets, long enough to be masked instead of hidden. No output may contain them.
+API_KEY = "sk-test-not-a-real-key-WXYZ"
+BOT_TOKEN = "123456789:test-not-a-real-token-QRST"
+SECRETS = (API_KEY, BOT_TOKEN)
+
 SnapshotFactory = Callable[[datetime], list[FundingSnapshot]]
 
 
 @pytest.fixture(autouse=True)
-def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make any connection attempt fail, and hide real credentials from the tests."""
+def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Make any connection attempt fail, and hide the real settings from the tests."""
 
     def refuse(*args: object) -> None:
         raise AssertionError("tests must not use the network")
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
-    for name in ("ANTHROPIC_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    for name in ("XDG_CONFIG_HOME", *(setting.env for setting in SETTINGS.values())):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+
+
+def assert_no_secrets(*outputs: str) -> None:
+    for output in outputs:
+        for secret in SECRETS:
+            # The masked form shows the last 4 characters, so look for anything longer.
+            assert secret[4:-4] not in output
+            assert secret[-5:] not in output
 
 
 class FakeClient:
