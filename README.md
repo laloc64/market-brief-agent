@@ -74,6 +74,8 @@ The file is `~/.config/market-brief/config.toml`, or `market-brief/config.toml` 
 | `--send` | Sends the verified report to every configured channel; if verification fails or there is no report, sends a short notice instead |
 | `--telegram` | Sends the verified report only to Telegram, and never a notice |
 
+`run`, `test` and `doctor` accept `--debug`, which prints the full traceback of any error with the secrets hidden. It works only in a terminal, so tracebacks never reach a notice, a channel or a log.
+
 Exit codes: 0 when the report is written, verified and, if asked, sent; 1 when something failed, including one channel; 2 for wrong usage.
 
 ## Example output
@@ -174,6 +176,7 @@ src/market_brief/
   config.py    settings: environment, then config.toml, then defaults
   wizard.py    market-brief setup
   doctor.py    market-brief doctor
+  debug.py     tracebacks for --debug, without secrets
   channels.py  where reports are sent: Telegram
   db.py        funding-scanner's store, reopened read-only
   tools.py     the four tools: schemas, input validation and execution

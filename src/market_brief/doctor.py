@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shlex
 import stat
@@ -16,6 +17,8 @@ from .channels import Channel, configured_channels
 from .config import SETTINGS, Config, ConfigError, config_path, load_config, problem, shown
 from .db import ReadOnlyStore, StoreError
 from .tools import Toolbox
+
+logger = logging.getLogger(__name__)
 
 OK, WARNING, FAILED = "✓", "⚠", "✗"
 
@@ -58,6 +61,7 @@ def run_checks(env: Mapping[str, str], now: datetime) -> list[Check]:
     try:
         config = load_config(env)
     except ConfigError as exc:
+        logger.debug("the configuration could not be read", exc_info=True)
         # The other checks need the settings, so they would only add misleading problems.
         fix = "correct the file and run doctor again, because the other checks need it"
         return [Check("Configuration", FAILED, str(exc), fix), *_permissions(path)]
@@ -97,6 +101,7 @@ def _database(config: Config, now: datetime) -> list[Check]:
         with ReadOnlyStore(config.db) as store:
             result = Toolbox(store, now).run("get_data_health", {})
     except StoreError as exc:
+        logger.debug("the database could not be opened", exc_info=True)
         return [Check("Database", FAILED, str(exc), _fix(config, "db"))]
     if result.is_error:
         fix = "try again in a minute; if it still fails, the file is damaged: restore a copy"

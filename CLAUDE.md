@@ -8,7 +8,7 @@ Code, tests and docs are written in English.
 - The only allowed hosts are `api.anthropic.com`, `api.telegram.org`, `hooks.slack.com` and the SMTP host set in the configuration. Accept a Slack webhook only if it starts with `https://hooks.slack.com/`.
 - All math uses `decimal.Decimal`, never `float`. Timestamps are timezone-aware UTC.
 - The Claude API key, the Telegram bot token, the Slack webhook and the SMTP password are secrets. They come only from the environment or from `config.toml`, and are saved only in that file (mode 600, folder 700). Never print, log or put them in an error message; show them masked with `config.shown`. `.env` stays in `.gitignore`.
-- Failure notices are short: no tracebacks, raw API responses or secrets.
+- Failure notices are short: no tracebacks, raw API responses or secrets. Where an error is handled, log it with `logger.debug(..., exc_info=True)`: only `--debug` shows it, in a terminal and with the secrets hidden.
 - Tests never touch the network, spend API credits or read the real configuration: use the fake client and the isolated environment in `tests/conftest.py`. Every new secret gets a leak test.
 
 ## Design

@@ -7,6 +7,7 @@ report can be compared with them exactly. Percentages have 2 decimals and USD am
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -19,6 +20,8 @@ from funding_scanner.exchanges import DEFAULT_EXCHANGES
 from funding_scanner.models import FundingSnapshot
 
 from .db import ReadOnlyStore
+
+logger = logging.getLogger(__name__)
 
 BASES = ("BTC", "ETH", "SOL")
 MAX_HOURS = 168
@@ -152,6 +155,7 @@ class Toolbox:
             return ToolResult(str(exc), is_error=True)
         except (sqlite3.Error, ArithmeticError, TypeError, ValueError) as exc:
             # For example, a locked database or a stored value that is not a number.
+            logger.debug("%s could not read the data", name, exc_info=True)
             message = f"{name} could not read the data ({type(exc).__name__})"
             return ToolResult(message, is_error=True)
 

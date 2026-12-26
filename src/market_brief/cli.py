@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,12 +18,15 @@ from .agent import AgentError, ClaudeClient, run_agent
 from .channels import Channel, ChannelError, Telegram, configured_channels
 from .config import DEFAULT_DB, Config, ConfigError, load_config
 from .db import ReadOnlyStore, StoreError
+from .debug import show_tracebacks
 from .doctor import run_doctor
 from .offline import TOP_N, OfflineError, build_offline_report
 from .report import add_footer, no_report_notice, save_report, unverified_notice
 from .tools import BASES, MAX_HOURS, Toolbox
 from .verify import VerificationResult, verify_figures
 from .wizard import is_interactive, run_setup
+
+logger = logging.getLogger(__name__)
 
 ClientFactory = Callable[[str], ClaudeClient]
 
@@ -56,6 +61,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
+    debug = argparse.ArgumentParser(add_help=False)
+    debug.add_argument(
+        "--debug",
+        action="store_true",
+        help="show the full traceback of any error, in this terminal only and without secrets",
+    )
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument(
         "--db",
@@ -80,18 +91,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands.add_parser(
         "test",
+        parents=[debug],
         help="send a test message to every configured channel",
         description="Send a short test message to every configured channel and say which ones "
         "worked. It does not call the Claude API or read the database.",
     )
     commands.add_parser(
         "doctor",
+        parents=[debug],
         help="check the configuration, database, API key and channels",
         description="Check the configuration and its permissions, the database and its hash "
         "chain, the API key and the channels, and say how to fix each problem. It only reads: "
         "it does not use the network, so use `market-brief test` to try the channels.",
     )
-    run_command = commands.add_parser("run", parents=[shared], help="write the brief")
+    run_command = commands.add_parser("run", parents=[shared, debug], help="write the brief")
     run_command.add_argument(
         "--offline", action="store_true", help="use a template instead of the Claude API"
     )
@@ -122,6 +135,16 @@ def main(
     args = build_parser().parse_args(argv)
     env = os.environ if env is None else env
     now = now or datetime.now(UTC)
+    with show_tracebacks(env) if getattr(args, "debug", False) else nullcontext():
+        return _command(args, env, client_factory, now)
+
+
+def _command(
+    args: argparse.Namespace,
+    env: Mapping[str, str],
+    client_factory: ClientFactory,
+    now: datetime,
+) -> int:
     try:
         if args.command == "setup":
             if not is_interactive():
@@ -136,13 +159,18 @@ def main(
         if args.command == "tools":
             return _tools(args, now)
         return _run(args, config, client_factory, now)
-    except (UsageError, ConfigError) as exc:
+    except UsageError as exc:
+        return _fail(str(exc), 2)
+    except ConfigError as exc:
+        logger.debug("the configuration could not be read", exc_info=True)
         return _fail(str(exc), 2)
     except (StoreError, OfflineError, AgentError, OSError) as exc:
+        logger.debug("the command failed", exc_info=True)
         return _fail(str(exc))
     except Exception as exc:
         # A traceback could show private data, and with a timer it would stay in the system log.
-        return _fail(f"unexpected error ({type(exc).__name__})")
+        logger.debug("the command failed", exc_info=True)
+        return _fail(f"unexpected error ({type(exc).__name__}); --debug shows the details")
 
 
 def _fail(message: str, code: int = 1) -> int:
@@ -245,6 +273,7 @@ def _deliver(channels: Sequence[Channel], text: str, done: str) -> bool:
                 raise ChannelError("; ".join(channel.problems))
             channel.send(text)
         except ChannelError as exc:
+            logger.debug("%s failed", channel.name, exc_info=True)
             all_sent = False
             print(f"✗ {channel.name}: {exc}")
         else:
