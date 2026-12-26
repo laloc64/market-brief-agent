@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import json
+import smtplib
+import ssl
+import sys
 import time
 import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from typing import Any, ClassVar
 
 from funding_scanner.alerts import send_telegram
@@ -116,7 +121,69 @@ class Slack(Channel):
         return _http_reason(exc, "hooks.slack.com", reasons)
 
 
-CHANNELS: tuple[type[Channel], ...] = (Telegram, Slack)
+class Email(Channel):
+    name = "Email"
+    section = "email"
+    limit = sys.maxsize  # one message, however long
+
+    def _send_message(self, message: str) -> None:
+        config = self._config
+        mail = EmailMessage()
+        mail["Subject"] = title(message)
+        mail["From"] = config["email.from"]
+        mail["To"] = config["email.to"]
+        mail["Date"] = formatdate()
+        # Both the message id and the greeting would include the name of this computer.
+        mail["Message-ID"] = make_msgid(domain=config["email.from"].rpartition("@")[2])
+        mail.set_content(message)
+        options: dict[str, Any] = {"local_hostname": "localhost", "timeout": 20}
+
+        host, port = config["email.host"], int(config["email.port"])
+        context = ssl.create_default_context()  # checks the certificate and the host name
+        if port == 465:
+            server: smtplib.SMTP = smtplib.SMTP_SSL(host, port, context=context, **options)
+        else:
+            server = smtplib.SMTP(host, port, **options)
+        with server:
+            if port != 465:
+                # It raises an error if the server has no TLS, so nothing is sent unencrypted.
+                server.starttls(context=context)
+            server.login(config["email.user"], config["email.password"])
+            refused = server.send_message(mail)
+        if refused:
+            raise smtplib.SMTPRecipientsRefused(refused)
+
+    def _reason(self, exc: Exception) -> str:
+        host = self._config["email.host"]
+        # From specific to general: SMTP and TLS errors are also OSError.
+        reasons: list[tuple[type[Exception], str]] = [
+            (
+                smtplib.SMTPAuthenticationError,
+                "the server refused the user or the password: many services, such as Gmail, need "
+                "an app password",
+            ),
+            (smtplib.SMTPSenderRefused, "the server refused the sender: check email.from"),
+            (
+                smtplib.SMTPRecipientsRefused,
+                "the server refused one or more recipients: check email.to",
+            ),
+            (
+                smtplib.SMTPNotSupportedError,
+                "the server has no encryption or sign-in on this port: check email.port",
+            ),
+            (smtplib.SMTPServerDisconnected, "the server closed the connection: try again later"),
+            (smtplib.SMTPException, "the server refused the message"),
+            (ssl.SSLCertVerificationError, f"the certificate of {host} is not valid"),
+            (ssl.SSLError, "the connection could not be encrypted: check email.port"),
+            (OSError, f"could not connect to {host}: check email.host and email.port"),
+        ]
+        for kind, reason in reasons:
+            if isinstance(exc, kind):
+                return reason
+        return "the message was not accepted"
+
+
+CHANNELS: tuple[type[Channel], ...] = (Telegram, Slack, Email)
 
 
 def configured_channels(config: Config) -> list[Channel]:

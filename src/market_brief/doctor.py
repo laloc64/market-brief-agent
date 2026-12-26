@@ -155,7 +155,8 @@ def _channels(config: Config) -> list[Check]:
 def _channel(config: Config, channel: Channel) -> Check:
     if channel.problems:
         return Check(channel.name, FAILED, "; ".join(channel.problems), _fix(config, *channel.keys))
-    detail = f"settings complete, {_source(config, channel.keys)}"
+    given = [key for key in channel.keys if config.source(key) != "default"]
+    detail = f"settings complete, {_source(config, given)}"
     return Check(channel.name, OK, f"{detail} (`market-brief test` sends a message)")
 
 

@@ -2,7 +2,7 @@ import stat
 import tomllib
 
 import pytest
-from conftest import API_KEY, BOT_TOKEN, WEBHOOK, assert_no_secrets
+from conftest import API_KEY, BOT_TOKEN, SMTP_PASSWORD, WEBHOOK, assert_no_secrets
 
 from market_brief import config as config_module
 from market_brief.config import (
@@ -24,6 +24,12 @@ SAVED = {
     "telegram.bot_token": BOT_TOKEN,
     "telegram.chat_id": "-100123",
     "slack.webhook_url": WEBHOOK,
+    "email.host": "smtp.example.com",
+    "email.port": "465",
+    "email.user": "me",
+    "email.password": SMTP_PASSWORD,
+    "email.from": "me@example.com",
+    "email.to": "me@example.com, you@example.org",
 }
 
 
@@ -128,9 +134,7 @@ def test_a_failed_save_keeps_the_old_file(path, monkeypatch):
 
 
 def test_the_file_is_plain_toml_without_empty_values(path):
-    save_file(
-        path, {**SAVED, "telegram.bot_token": "", "telegram.chat_id": "", "slack.webhook_url": ""}
-    )
+    save_file(path, {key: "" if "." in key else value for key, value in SAVED.items()})
     assert tomllib.loads(path.read_text(encoding="utf-8")) == {
         "db": "/data/funding.db",
         "anthropic_api_key": API_KEY,
@@ -196,7 +200,7 @@ def test_a_config_never_prints_its_values(env, path):
         (BOT_TOKEN, "...QRST"),
         (WEBHOOK, "...KLMN"),
         ("x" * 19, "********"),
-        ("abcd efgh ijkl", "********"),
+        (SMTP_PASSWORD, "********"),
     ],
 )
 def test_secrets_are_masked(secret, masked):
@@ -209,6 +213,7 @@ def test_only_secrets_are_masked():
         "anthropic_api_key": "sk-...WXYZ",
         "telegram.bot_token": "...QRST",
         "slack.webhook_url": "...KLMN",
+        "email.password": "********",
     }
     assert shown("anthropic_api_key", "") == "not set"
 
@@ -232,6 +237,19 @@ def test_only_secrets_are_masked():
         ("slack.webhook_url", "https://example.com/services/T/B/x"),
         ("slack.webhook_url", "https://slack.com/services/T/B/x"),
         ("slack.webhook_url", "https://hooks.slack.com/services/T/B/x y"),
+        ("email.host", "smtp example"),
+        ("email.host", "smtp://example.com"),
+        ("email.host", "example.com:25"),
+        ("email.port", "0"),
+        ("email.port", "99999"),
+        ("email.port", "smtp"),
+        ("email.user", "two words"),
+        ("email.password", "contraseña"),
+        ("email.from", "Me <me@example.org>"),
+        ("email.from", "me@example.org\nBcc: you@example.org"),
+        ("email.from", "me@localhost"),
+        ("email.to", "me@example.org; you@example.org"),
+        ("email.to", "me@example.org,"),
         ("slack.webhook_url", " https://hooks.slack.com/services/T/B/x"),
     ],
 )

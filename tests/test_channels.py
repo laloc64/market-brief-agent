@@ -1,17 +1,21 @@
 import email.message
 import io
 import json
+import smtplib
+import socket
+import ssl
 import urllib.request
 import urllib.response
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 import pytest
-from conftest import API_KEY, BOT_TOKEN, WEBHOOK, assert_no_secrets
+from conftest import API_KEY, BOT_TOKEN, SMTP_PASSWORD, WEBHOOK, assert_no_secrets
 
 from market_brief import channels
-from market_brief.channels import ChannelError, Slack, Telegram, configured_channels
+from market_brief.channels import ChannelError, Email, Slack, Telegram, configured_channels
 from market_brief.cli import main
-from market_brief.config import load_config
+from market_brief.config import SETTINGS, load_config
 
 TELEGRAM = {"TELEGRAM_BOT_TOKEN": BOT_TOKEN, "TELEGRAM_CHAT_ID": "42"}
 URL = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
@@ -141,6 +145,13 @@ def test_the_test_command_needs_a_channel(capsys):
 
 
 SLACK = {"SLACK_WEBHOOK_URL": WEBHOOK}
+EMAIL = {
+    "MARKET_BRIEF_SMTP_HOST": "smtp.example.com",
+    "MARKET_BRIEF_SMTP_USER": "me",
+    "MARKET_BRIEF_SMTP_PASSWORD": SMTP_PASSWORD,
+    "MARKET_BRIEF_EMAIL_FROM": "me@example.com",
+    "MARKET_BRIEF_EMAIL_TO": "you@example.org, them@example.net",
+}
 OTHER_HOST = "https://example.com/stolen"
 
 
@@ -247,10 +258,105 @@ def test_a_webhook_of_another_domain_is_never_used(https, capsys):
     assert requests == []
 
 
-def test_the_test_command_tries_every_channel(telegram, slack, capsys):
-    assert main(["test"], {**TELEGRAM, **SLACK}) == 0
+def test_the_test_command_tries_every_channel(telegram, slack, smtp, capsys):
+    assert main(["test"], {**TELEGRAM, **SLACK, **EMAIL}) == 0
     assert capsys.readouterr().out.splitlines() == [
         "✓ Telegram: test message sent",
         "✓ Slack: test message sent",
+        "✓ Email: test message sent",
     ]
-    assert len(telegram) == len(slack) == 1
+    assert len(telegram) == len(slack) == len(smtp.mails) == 1
+
+
+def test_email_is_encrypted_before_the_password_is_sent(smtp):
+    Email(load_config(EMAIL)).send("# Brief: today\n\nBTC pays 10.95%, más o menos.")
+    assert smtp.steps == [
+        ("connect", "plain", "smtp.example.com", 587),
+        ("starttls",),
+        ("login", "me", SMTP_PASSWORD),
+        ("send",),
+        ("quit",),
+    ]
+    (mail,) = smtp.mails
+    assert mail["Subject"] == "Brief: today"
+    assert mail["From"] == "me@example.com"
+    assert mail["To"] == "you@example.org, them@example.net"
+    assert mail.get_content() == "# Brief: today\n\nBTC pays 10.95%, más o menos.\n"
+
+
+def test_port_465_is_encrypted_from_the_start(smtp):
+    Email(load_config({**EMAIL, "MARKET_BRIEF_SMTP_PORT": "465"})).send("hello")
+    assert [step[0] for step in smtp.steps] == ["connect", "login", "send", "quit"]
+    assert smtp.steps[0] == ("connect", "tls", "smtp.example.com", 465)
+
+
+@pytest.mark.parametrize("port", ["587", "465"])
+def test_the_certificate_of_the_server_is_checked(smtp, port):
+    Email(load_config({**EMAIL, "MARKET_BRIEF_SMTP_PORT": port})).send("hello")
+    context = smtp.options["context"]
+    assert context.check_hostname is True
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert smtp.options["timeout"]
+
+
+def test_the_name_of_this_computer_is_not_sent(smtp, monkeypatch):
+    monkeypatch.setattr(socket, "getfqdn", lambda *name: "my-laptop.home")
+    monkeypatch.setattr(socket, "gethostname", lambda: "my-laptop")
+    Email(load_config(EMAIL)).send("hello")
+    assert smtp.options["local_hostname"] == "localhost"
+    assert smtp.mails[0]["Message-ID"].endswith("@example.com>")
+    assert "my-laptop" not in smtp.mails[0].as_string()
+
+
+def test_a_long_report_is_one_email(smtp):
+    text = "\n".join(f"line {number}" for number in range(5000))
+    Email(load_config(EMAIL)).send(text)
+    assert smtp.mails[0].get_content().splitlines() == text.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("step", "error", "reason"),
+    [
+        ("starttls", smtplib.SMTPNotSupportedError("raw"), "no encryption or sign-in"),
+        ("starttls", ssl.SSLCertVerificationError("raw"), "certificate of smtp.example.com"),
+        ("connect", ssl.SSLError("raw"), "could not be encrypted"),
+        ("connect", ConnectionRefusedError("raw"), "could not connect to smtp.example.com"),
+        ("connect", socket.gaierror("raw"), "could not connect to smtp.example.com"),
+        ("connect", TimeoutError("raw"), "could not connect to smtp.example.com"),
+        ("connect", smtplib.SMTPConnectError(421, b"raw"), "the server refused the message"),
+        (
+            "login",
+            smtplib.SMTPAuthenticationError(535, f"raw {SMTP_PASSWORD}".encode()),
+            "the server refused the user or the password",
+        ),
+        ("login", smtplib.SMTPServerDisconnected("raw"), "closed the connection"),
+        ("send", smtplib.SMTPSenderRefused(550, b"raw", "me"), "refused the sender"),
+        ("send", smtplib.SMTPRecipientsRefused({"raw": (550, b"raw")}), "recipients"),
+        ("send", smtplib.SMTPDataError(554, b"raw"), "refused the message"),
+        ("send", ValueError(f"raw {SMTP_PASSWORD}"), "not accepted"),
+    ],
+)
+def test_email_failures_are_explained_without_secrets(smtp, capsys, step, error, reason):
+    smtp.fails[step] = error
+    assert main(["test"], EMAIL) == 1
+    output = capsys.readouterr()
+    assert output.out.startswith("✗ Email: ")
+    assert reason in output.out
+    assert "raw" not in output.out + output.err
+    assert_no_secrets(output.out, output.err)
+    if step in ("connect", "starttls"):
+        assert "login" not in [name for name, *_ in smtp.steps]
+
+
+def test_one_refused_recipient_is_a_failure(smtp):
+    smtp.refused = {"them@example.net": (550, b"raw")}
+    with pytest.raises(ChannelError, match="refused one or more recipients"):
+        Email(load_config(EMAIL)).send("hello")
+
+
+def test_an_empty_copy_of_the_example_configures_nothing():
+    example = Path(__file__).parents[1] / ".env.example"
+    lines = example.read_text(encoding="utf-8").splitlines()
+    env = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
+    assert {setting.env for setting in SETTINGS.values()} == set(env)
+    assert configured_channels(load_config(env)) == []

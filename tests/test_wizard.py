@@ -4,7 +4,7 @@ import stat
 import warnings
 
 import pytest
-from conftest import API_KEY, BOT_TOKEN, WEBHOOK, assert_no_secrets
+from conftest import API_KEY, BOT_TOKEN, SMTP_PASSWORD, WEBHOOK, assert_no_secrets
 
 from market_brief.cli import main
 from market_brief.config import ConfigError, config_path, read_file, save_file
@@ -13,13 +13,14 @@ from market_brief.wizard import ask_hidden, run_setup
 OTHER_KEY = "sk-test-another-made-up-key-5678"
 
 
-def answers(db="", key="", model="", telegram=("",), slack=("",), save="y"):
+def answers(db="", key="", model="", telegram=("",), slack=("",), email=("",), save="y"):
     """What the user types, in order. An empty answer accepts the value in brackets."""
-    return [str(db), key, model, *telegram, *slack, save]
+    return [str(db), key, model, *telegram, *slack, *email, save]
 
 
 TELEGRAM = ("y", BOT_TOKEN, "42")
 SLACK = ("y", WEBHOOK)
+EMAIL = ("y", "smtp.example.com", "465", "me@example.com", SMTP_PASSWORD, "", "you@example.org")
 
 
 class Terminal:
@@ -64,7 +65,7 @@ def setup(tmp_path, capsys):
 
 
 def test_every_answer_is_saved(setup, db_path):
-    output = setup(answers(db_path, API_KEY, "claude-other", TELEGRAM, SLACK))
+    output = setup(answers(db_path, API_KEY, "claude-other", TELEGRAM, SLACK, EMAIL))
     assert setup.code == 0
     assert read_file(setup.path) == {
         "db": str(db_path),
@@ -73,6 +74,12 @@ def test_every_answer_is_saved(setup, db_path):
         "telegram.bot_token": BOT_TOKEN,
         "telegram.chat_id": "42",
         "slack.webhook_url": WEBHOOK,
+        "email.host": "smtp.example.com",
+        "email.port": "465",
+        "email.user": "me@example.com",
+        "email.password": SMTP_PASSWORD,
+        "email.from": "me@example.com",
+        "email.to": "you@example.org",
     }
     assert stat.S_IMODE(setup.path.stat().st_mode) == 0o600
     assert stat.S_IMODE(setup.path.parent.stat().st_mode) == 0o700
@@ -83,11 +90,12 @@ def test_every_answer_is_saved(setup, db_path):
 
 
 def test_secrets_are_asked_with_hidden_input(setup, db_path):
-    setup(answers(db_path, API_KEY, telegram=TELEGRAM, slack=SLACK))
+    setup(answers(db_path, API_KEY, telegram=TELEGRAM, slack=SLACK, email=EMAIL))
     assert [prompt.split(" (")[0].strip() for prompt in setup.terminal.hidden] == [
         "Claude API key",
         "Bot token",
         "Incoming webhook URL",
+        "App password",
     ]
 
 
@@ -132,7 +140,7 @@ def test_wrong_values_are_asked_again_without_showing_them(setup, db_path):
         [
             *(str(db_path), f" {BOT_TOKEN}", API_KEY, "two words", "claude-x"),
             *("maybe", "y", API_KEY, BOT_TOKEN, "my chat", "42"),
-            *("y", WEBHOOK.replace("slack", "example"), WEBHOOK, "y"),
+            *("y", WEBHOOK.replace("slack", "example"), WEBHOOK, "n", "y"),
         ]
     )
     assert output.count("Not valid: expected") == 5
@@ -143,16 +151,26 @@ def test_wrong_values_are_asked_again_without_showing_them(setup, db_path):
 
 
 def test_enter_keeps_what_was_saved(setup, db_path):
-    setup(answers(db_path, API_KEY, "claude-x", TELEGRAM, SLACK))
+    setup(answers(db_path, API_KEY, "claude-x", TELEGRAM, SLACK, EMAIL))
     before = read_file(setup.path)
-    setup(answers(telegram=("", "", ""), slack=("", "")))
+    setup(answers(telegram=("", "", ""), slack=("", ""), email=("",) * 7))
     assert read_file(setup.path) == before
     assert "[sk-...WXYZ]" in setup.terminal.hidden[0]
 
 
+def test_the_user_is_suggested_as_the_sender_only_if_it_is_an_address(setup, db_path):
+    setup(answers(db_path, email=EMAIL))
+    assert "  Sender address [me@example.com]: " in setup.terminal.visible
+    setup(answers(email=("y", "", "", "me", "", "other@example.com", "")))
+    assert read_file(setup.path)["email.from"] == "other@example.com"
+    # What was saved goes first.
+    setup(answers(email=("", "", "", "me@example.com", "", "", "")))
+    assert read_file(setup.path)["email.from"] == "other@example.com"
+
+
 def test_a_saved_key_and_channel_can_be_removed(setup, db_path):
-    setup(answers(db_path, API_KEY, "claude-x", TELEGRAM, SLACK))
-    setup(answers(key="-", telegram="n", slack="n"))
+    setup(answers(db_path, API_KEY, "claude-x", TELEGRAM, SLACK, EMAIL))
+    setup(answers(key="-", telegram="n", slack="n", email="n"))
     assert read_file(setup.path) == {"db": str(db_path), "model": "claude-x"}
 
 

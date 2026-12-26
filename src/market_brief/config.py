@@ -25,6 +25,10 @@ START_OVER = "fix it, or delete it and run `market-brief setup`"
 HEADER = "# Written by `market-brief setup`. It holds secrets: do not share or commit it.\n\n"
 
 
+# Plain addresses, without a name: "me@example.com".
+_ADDRESS = r"[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
+
+
 class ConfigError(Exception):
     """The configuration file cannot be used."""
 
@@ -72,6 +76,36 @@ SETTINGS = {
             r"https://hooks\.slack\.com/[A-Za-z0-9/_-]+",
             'an incoming webhook URL, which starts with "https://hooks.slack.com/"',
             secret=True,
+        ),
+        Setting(
+            "email.host",
+            "MARKET_BRIEF_SMTP_HOST",
+            r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*",
+            "the name of an SMTP server, such as smtp.example.com",
+        ),
+        Setting(
+            "email.port",
+            "MARKET_BRIEF_SMTP_PORT",
+            r"[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}",
+            "a port number, usually 587 or 465",
+            default="587",
+        ),
+        Setting("email.user", "MARKET_BRIEF_SMTP_USER", r"[!-~]+", "a user name without spaces"),
+        Setting(
+            "email.password",
+            "MARKET_BRIEF_SMTP_PASSWORD",
+            r"[ -~]+",
+            "a password without accents or other special letters",
+            secret=True,
+        ),
+        Setting(
+            "email.from", "MARKET_BRIEF_EMAIL_FROM", _ADDRESS, "an address like me@example.com"
+        ),
+        Setting(
+            "email.to",
+            "MARKET_BRIEF_EMAIL_TO",
+            rf"{_ADDRESS}(?:, *{_ADDRESS})*",
+            "one or more addresses separated by commas",
         ),
     )
 }

@@ -3,7 +3,7 @@ import sqlite3
 from datetime import timedelta
 
 import pytest
-from conftest import API_KEY, BOT_TOKEN, NOW, WEBHOOK, assert_no_secrets
+from conftest import API_KEY, BOT_TOKEN, NOW, SMTP_PASSWORD, WEBHOOK, assert_no_secrets
 from funding_scanner.storage import SnapshotStore
 
 from market_brief.cli import main
@@ -221,6 +221,21 @@ def test_slack_is_checked(doctor, settings):
     assert "✓ Slack: settings complete, from config.toml" in output
 
 
+def test_email_is_checked(doctor, settings):
+    email = {
+        "email.host": "smtp.example.com",
+        "email.user": "me",
+        "email.password": SMTP_PASSWORD,
+        "email.from": "me@example.com",
+    }
+    code, output = doctor({**settings, **email, "email.to": "you@example.org"})
+    assert code == 0
+    assert "✓ Email: settings complete, from config.toml" in output
+    code, output = doctor({**settings, **email})
+    assert code == 1
+    assert "✗ Email: email.to is not set" in output
+
+
 @pytest.mark.parametrize("domain", ["example.com", "hooks.slack.com.example.com", "slack.com"])
 def test_a_webhook_of_another_domain_is_a_problem(doctor, settings, domain):
     webhook = WEBHOOK.replace("hooks.slack.com", domain)
@@ -231,6 +246,6 @@ def test_a_webhook_of_another_domain_is_a_problem(doctor, settings, domain):
     assert 'starts with "https://hooks.slack.com/"' in found
 
 
-def test_nothing_is_sent(doctor, settings, telegram, slack):
+def test_nothing_is_sent(doctor, settings, telegram, slack, smtp):
     doctor({**settings, "slack.webhook_url": WEBHOOK})
-    assert telegram == slack == []
+    assert telegram == slack == smtp.steps == []

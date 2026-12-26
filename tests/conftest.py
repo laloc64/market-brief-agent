@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import copy
 import json
+import smtplib
 import socket
+import ssl
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +34,8 @@ SCAN_TIMES = (NOW - timedelta(hours=30), NOW - timedelta(hours=2), NOW)
 API_KEY = "sk-test-not-a-real-key-WXYZ"
 BOT_TOKEN = "123456789:test-not-a-real-token-QRST"
 WEBHOOK = "https://hooks.slack.com/services/test/not-a-real-webhook-KLMN"
-SECRETS = (API_KEY, BOT_TOKEN, WEBHOOK)
+SMTP_PASSWORD = "app not-a-real GHIJ"
+SECRETS = (API_KEY, BOT_TOKEN, WEBHOOK, SMTP_PASSWORD)
 
 SnapshotFactory = Callable[[datetime], list[FundingSnapshot]]
 
@@ -119,6 +123,55 @@ def slack(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
     sent: list[tuple[str, dict[str, Any]]] = []
     monkeypatch.setattr(channels, "post_json", lambda *request: sent.append(request))
     return sent
+
+
+class FakeSMTP:
+    """Stands in for ``smtplib.SMTP`` and records what the program does with the server."""
+
+    def __init__(self) -> None:
+        self.steps: list[Any] = []
+        self.mails: list[EmailMessage] = []
+        self.fails: dict[str, Exception] = {}  # by step
+        self.refused: dict[str, Any] = {}
+
+    def connect(self, kind: str) -> Callable[..., FakeSMTP]:
+        def factory(host: str, port: int, **options: Any) -> FakeSMTP:
+            self._step("connect", kind, host, port)
+            self.options = options
+            return self
+
+        return factory
+
+    def _step(self, name: str, *details: Any) -> None:
+        self.steps.append((name, *details))
+        if name in self.fails:
+            raise self.fails[name]
+
+    def starttls(self, context: ssl.SSLContext) -> None:
+        self.options["context"] = context
+        self._step("starttls")
+
+    def login(self, user: str, password: str) -> None:
+        self._step("login", user, password)
+
+    def send_message(self, mail: EmailMessage) -> dict[str, Any]:
+        self._step("send")
+        self.mails.append(mail)
+        return self.refused
+
+    def __enter__(self) -> FakeSMTP:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.steps.append(("quit",))
+
+
+@pytest.fixture
+def smtp(monkeypatch: pytest.MonkeyPatch) -> FakeSMTP:
+    fake = FakeSMTP()
+    monkeypatch.setattr(smtplib, "SMTP", fake.connect("plain"))
+    monkeypatch.setattr(smtplib, "SMTP_SSL", fake.connect("tls"))
+    return fake
 
 
 @pytest.fixture(scope="session")

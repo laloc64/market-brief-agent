@@ -30,6 +30,12 @@ LABELS = {
     "telegram.bot_token": "Bot token",
     "telegram.chat_id": "Chat id",
     "slack.webhook_url": "Incoming webhook URL",
+    "email.host": "SMTP server",
+    "email.port": "Port",
+    "email.user": "User",
+    "email.password": "App password",
+    "email.from": "Sender address",
+    "email.to": "Recipients, separated by commas",
 }
 
 
@@ -84,6 +90,9 @@ def _ask_everything(saved: Mapping[str, str], ask: Ask, ask_secret: Ask) -> dict
         if _yes_or_no(f"Send reports by {channel.name}?", any(map(saved.get, keys)), ask):
             for key in keys:
                 asker = ask_secret if SETTINGS[key].secret else ask
+                if key == "email.from" and problem(key, values["email.user"]) is None:
+                    # The user is often the address of the sender, so suggest it.
+                    saved = {key: values["email.user"], **saved}
                 values[key] = _ask_value(key, f"  {LABELS[key]}", saved, asker)
     return values
 
