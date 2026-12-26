@@ -60,6 +60,7 @@ The file is `~/.config/market-brief/config.toml`, or `market-brief/config.toml` 
 | Command | What it does |
 | --- | --- |
 | `market-brief setup` | Asks for the settings and saves them |
+| `market-brief test` | Sends a test message to every configured channel and says which ones worked, without calling Claude |
 | `market-brief run` | Writes the brief to `reports/YYYY-MM-DD.md` (UTC date) |
 | `market-brief tools` | Prints the output of every tool, for debugging |
 
@@ -170,6 +171,7 @@ funding.db ──(mode=ro)──> ReadOnlyStore ──> 4 tools ──┬──>
 src/market_brief/
   config.py    settings: environment, then config.toml, then defaults
   wizard.py    market-brief setup
+  channels.py  where reports are sent: Telegram
   db.py        funding-scanner's store, reopened read-only
   tools.py     the four tools: schemas, input validation and execution
   prompts.py   system prompt and daily request

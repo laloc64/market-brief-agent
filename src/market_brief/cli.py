@@ -1,4 +1,4 @@
-"""Command line: ``market-brief setup``, ``run`` and ``tools``."""
+"""Command line: ``market-brief setup``, ``test``, ``run`` and ``tools``."""
 
 from __future__ import annotations
 
@@ -11,13 +11,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import anthropic
-from funding_scanner.alerts import Sender, send_telegram
 
 from .agent import AgentError, ClaudeClient, run_agent
+from .channels import ChannelError, Telegram, configured_channels
 from .config import DEFAULT_DB, Config, ConfigError, load_config
 from .db import ReadOnlyStore, StoreError
 from .offline import TOP_N, OfflineError, build_offline_report
-from .report import add_footer, save_report, split_message
+from .report import add_footer, save_report
 from .tools import BASES, MAX_HOURS, Toolbox
 from .verify import verify_figures
 from .wizard import is_interactive, run_setup
@@ -25,6 +25,7 @@ from .wizard import is_interactive, run_setup
 ClientFactory = Callable[[str], ClaudeClient]
 
 CLAUDE_API = "https://api.anthropic.com"
+TEST_MESSAGE = "market-brief test message\n\nThis channel works: your reports can arrive here."
 
 
 def make_client(api_key: str) -> ClaudeClient:
@@ -68,6 +69,12 @@ def build_parser() -> argparse.ArgumentParser:
         "XDG_CONFIG_HOME), readable only by you. Run it again to change something. "
         "Environment variables win over the file.",
     )
+    commands.add_parser(
+        "test",
+        help="send a test message to every configured channel",
+        description="Send a short test message to every configured channel and say which ones "
+        "worked. It does not call the Claude API or read the database.",
+    )
     run_command = commands.add_parser("run", parents=[shared], help="write the brief")
     run_command.add_argument(
         "--offline", action="store_true", help="use a template instead of the Claude API"
@@ -86,7 +93,6 @@ def main(
     argv: Sequence[str] | None = None,
     env: Mapping[str, str] | None = None,
     client_factory: ClientFactory = make_client,
-    sender: Sender = send_telegram,
     now: datetime | None = None,
 ) -> int:
     """Run one command. Returns 0 on success, 1 on failure and 2 on wrong usage."""
@@ -99,10 +105,12 @@ def main(
                 return _fail("setup asks questions, so it needs an interactive terminal", 2)
             return run_setup(env)
         config = load_config(env)
+        if args.command == "test":
+            return _test(config)
         args.db = args.db or config.db
         if args.command == "tools":
             return _tools(args, now)
-        return _run(args, config, client_factory, sender, now)
+        return _run(args, config, client_factory, now)
     except ConfigError as exc:
         return _fail(str(exc), 2)
     except (StoreError, OfflineError, AgentError, OSError) as exc:
@@ -118,7 +126,6 @@ def _run(
     args: argparse.Namespace,
     config: Config,
     client_factory: ClientFactory,
-    sender: Sender,
     now: datetime,
 ) -> int:
     # Check everything that can be wrong before spending API credits.
@@ -129,11 +136,10 @@ def _run(
             "or use --offline to run without the API",
             2,
         )
-    credentials = (config["telegram.bot_token"], config["telegram.chat_id"])
-    if args.telegram and not all(credentials):
+    telegram = Telegram(config)
+    if args.telegram and telegram.problems:
         return _fail(
-            "--telegram needs a bot token and a chat id: run `market-brief setup`, "
-            "or set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID",
+            f"--telegram cannot be used: {'; '.join(telegram.problems)} (run `market-brief setup`)",
             2,
         )
     out = args.out or Path("reports") / f"{now:%Y-%m-%d}.md"
@@ -161,23 +167,30 @@ def _run(
     if result.unverified:
         return _fail(f"figures not found in the tool results: {', '.join(result.unverified)}")
     if args.telegram:
-        return _send(report, credentials, sender)
-    return 0
-
-
-def _send(report: str, credentials: tuple[str, str], sender: Sender) -> int:
-    messages = split_message(report)
-    for number, message in enumerate(messages, start=1):
         try:
-            sender(*credentials, message)
-        except Exception:
-            # No details: the error of a failed request can include the URL, which has the token.
-            return _fail(
-                f"Telegram message {number} of {len(messages)} was not sent "
-                "(check the token, the chat id and your connection)"
-            )
-    print(f"Report sent to Telegram ({len(messages)} messages).")
+            telegram.send(report)
+        except ChannelError as exc:
+            return _fail(f"the report was not sent to Telegram: {exc}")
+        print("Report sent to Telegram.")
     return 0
+
+
+def _test(config: Config) -> int:
+    channels = configured_channels(config)
+    if not channels:
+        return _fail("no channel is configured: run `market-brief setup`", 2)
+    failed = False
+    for channel in channels:
+        try:
+            if channel.problems:
+                raise ChannelError("; ".join(channel.problems))
+            channel.send(TEST_MESSAGE)
+        except ChannelError as exc:
+            failed = True
+            print(f"✗ {channel.name}: {exc}")
+        else:
+            print(f"✓ {channel.name}: test message sent")
+    return 1 if failed else 0
 
 
 def _tools(args: argparse.Namespace, now: datetime) -> int:

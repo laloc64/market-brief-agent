@@ -16,6 +16,7 @@ Code, tests and docs are written in English.
 - Reuse funding-scanner (`annualized_pct`, `CostModel`, `all_opportunities`, hash-chain check, Telegram sender). Never copy its formulas or modify it from here.
 - `ReadOnlyStore` must not run the DDL of `SnapshotStore`, and every inherited write method must raise.
 - Settings come from environment variables, then `config.toml` (under `XDG_CONFIG_HOME` or `~/.config`), then defaults. Add new ones to `SETTINGS` in `config.py`.
+- Delivery channels are subclasses of `Channel` in `channels.py`. They raise only `ChannelError`, with a message that is safe to print.
 - Tools are predefined queries with validated parameters. They return JSON with numbers as text (percentages with 2 decimals).
 - Never force tools: use `tool_choice` `auto`, because recent models reject forced tool use.
 - The agent loop is limited to 8 turns and a token budget. The default model is `claude-sonnet-5-6`; the `model` setting overrides it.

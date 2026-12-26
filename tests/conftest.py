@@ -16,6 +16,7 @@ from funding_scanner.exchanges import perp_symbol, snapshot_from_ccxt
 from funding_scanner.models import FundingSnapshot
 from funding_scanner.storage import SnapshotStore
 
+from market_brief import channels
 from market_brief.config import SETTINGS
 
 # Copy of funding-scanner's sample data. Hyperliquid has no open interest in it.
@@ -93,6 +94,14 @@ def text(value: str) -> dict[str, Any]:
 
 def tool_use(name: str, tool_input: dict[str, Any], call_id: str = "toolu_1") -> dict[str, Any]:
     return {"type": "tool_use", "id": call_id, "name": name, "input": tool_input}
+
+
+@pytest.fixture
+def telegram(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
+    """Replace the Telegram sender with a list of (token, chat id, text)."""
+    sent: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(channels, "send_telegram", lambda *message: sent.append(message))
+    return sent
 
 
 @pytest.fixture(scope="session")

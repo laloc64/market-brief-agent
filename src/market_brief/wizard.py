@@ -8,7 +8,17 @@ import warnings
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from .config import SETTINGS, ConfigError, config_path, problem, read_file, save_file, shown
+from .channels import configured_channels
+from .config import (
+    SETTINGS,
+    ConfigError,
+    config_path,
+    load_config,
+    problem,
+    read_file,
+    save_file,
+    shown,
+)
 from .db import ReadOnlyStore, StoreError
 
 Ask = Callable[[str], str]
@@ -41,7 +51,10 @@ def run_setup(env: Mapping[str, str], ask: Ask = input, ask_secret: Ask = ask_hi
         return 1
     save_file(path, values)
     print(f"Saved to {path}, readable only by you.")
-    print("Next: market-brief run")
+    if configured_channels(load_config(env)):
+        print("Next: market-brief test, to check that your channels work")
+    else:
+        print("Next: market-brief run")
     return 0
 
 

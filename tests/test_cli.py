@@ -12,11 +12,12 @@ from conftest import (
     tool_use,
 )
 
+from market_brief import channels
 from market_brief.cli import main, make_client
 from market_brief.config import save_file
 
 SECRET = "sk-ant-secret"
-TELEGRAM = {"TELEGRAM_BOT_TOKEN": "bot-token", "TELEGRAM_CHAT_ID": "42"}
+TELEGRAM = {"TELEGRAM_BOT_TOKEN": BOT_TOKEN, "TELEGRAM_CHAT_ID": "42"}
 GOOD = "# Brief\n\nBTC on binanceusdm pays 10.95% with $5,120,000,000 of open interest."
 BAD = "# Brief\n\nBTC pays 10.95% and ETH pays 77.7%."
 
@@ -28,20 +29,18 @@ def workdir(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def run(db_path):
+def run(db_path, telegram):
     """Run ``market-brief run`` on the sample database, recording what goes to Telegram."""
-    sent = []
 
-    def command(*options, env=None, client=None, sender=None):
+    def command(*options, env=None, client=None):
         return main(
             ["run", "--db", str(db_path), *options],
             env=env or {},
             client_factory=lambda key: client,
-            sender=sender or (lambda *message: sent.append(message)),
             now=NOW,
         )
 
-    command.sent = sent
+    command.sent = telegram
     return command
 
 
@@ -104,21 +103,20 @@ def saved(db_path, tmp_path):
     return {"XDG_CONFIG_HOME": str(tmp_path / "xdg")}
 
 
-def test_run_works_with_only_the_configuration_file(saved, capsys):
-    client, keys, sent = writes(GOOD), [], []
+def test_run_works_with_only_the_configuration_file(saved, telegram, capsys):
+    client, keys = writes(GOOD), []
     code = main(
         ["run", "--telegram"],
         env=saved,
         client_factory=lambda key: keys.append(key) or client,
-        sender=lambda *message: sent.append(message),
         now=NOW,
     )
     assert code == 0
     assert keys == [API_KEY]
     assert client.requests[0]["model"] == "claude-saved"
-    assert [message[:2] for message in sent] == [(BOT_TOKEN, "42")]
+    assert [message[:2] for message in telegram] == [(BOT_TOKEN, "42")]
     output = capsys.readouterr()
-    assert_no_secrets(output.out, output.err, sent[0][2])
+    assert_no_secrets(output.out, output.err, telegram[0][2])
 
 
 def test_the_environment_wins_over_the_configuration_file(saved):
@@ -176,7 +174,7 @@ def test_a_missing_key_is_a_usage_error(run, capsys):
 
 def test_telegram_receives_the_verified_report(run, workdir):
     assert run("--offline", "--telegram", env=TELEGRAM) == 0
-    assert {(token, chat) for token, chat, _ in run.sent} == {("bot-token", "42")}
+    assert {(token, chat) for token, chat, _ in run.sent} == {(BOT_TOKEN, "42")}
     received = "\n".join(message for _, _, message in run.sent)
     assert received.splitlines()[-1].startswith("Verified figures: ")
     assert all(len(message) <= 4096 for _, _, message in run.sent)
@@ -184,19 +182,22 @@ def test_telegram_receives_the_verified_report(run, workdir):
 
 def test_telegram_without_credentials_stops_before_any_work(run, workdir, capsys):
     assert run("--telegram", env={"ANTHROPIC_API_KEY": SECRET}) == 2
-    assert "TELEGRAM_BOT_TOKEN" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "telegram.bot_token is not set; telegram.chat_id is not set" in error
+    assert "market-brief setup" in error
     assert not (workdir / "reports").exists()
 
 
-def test_a_telegram_failure_keeps_the_report_and_hides_the_token(run, workdir, capsys):
+def test_a_telegram_failure_keeps_the_report_and_hides_the_token(run, workdir, capsys, monkeypatch):
     def failing(token, chat_id, message):
         raise OSError(f"https://api.telegram.org/bot{token}/sendMessage failed")
 
-    assert run("--offline", "--telegram", env=TELEGRAM, sender=failing) == 1
+    monkeypatch.setattr(channels, "send_telegram", failing)
+    assert run("--offline", "--telegram", env=TELEGRAM) == 1
     assert (workdir / "reports" / "2026-12-10.md").exists()
     output = capsys.readouterr()
-    assert "Telegram message 1 of 1 was not sent" in output.err
-    assert "bot-token" not in output.out + output.err
+    assert "not sent to Telegram: could not connect" in output.err
+    assert_no_secrets(output.out, output.err)
 
 
 def test_the_report_cannot_replace_the_database(run, db_path, capsys):

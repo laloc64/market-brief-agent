@@ -68,7 +68,7 @@ def test_every_answer_is_saved(setup, db_path):
     assert stat.S_IMODE(setup.path.parent.stat().st_mode) == 0o700
     assert "sk-...WXYZ" in output
     assert "...QRST" in output
-    assert "market-brief run" in output
+    assert "Next: market-brief test" in output
 
 
 def test_secrets_are_asked_with_hidden_input(setup, db_path):
@@ -83,6 +83,7 @@ def test_everything_but_the_database_is_optional(setup, db_path):
     output = setup(str(db_path), "", "", "", "")
     assert read_file(setup.path) == {"db": str(db_path), "model": "claude-sonnet-5-6"}
     assert "not set" in output
+    assert "Next: market-brief run" in output
 
 
 def test_the_default_database_is_the_sibling_folder(setup, db_path, tmp_path, monkeypatch):
