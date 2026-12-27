@@ -8,6 +8,12 @@
 
 ![A real run: Claude writes the brief and the program verifies 92 of 92 figures. Below, the five steps from the database to the published report.](docs/images/cover.png)
 
+<p align="center">
+  <img src="docs/images/telegram-phone.png" width="280" align="top" alt="The daily report in Telegram on a phone: the summary and the first funding lines, with bold headings.">
+  <img src="docs/images/telegram.png" width="380" align="top" alt="The same report in Telegram Desktop: the summary, funding by asset and exchange, and open interest.">
+</p>
+<p align="center"><em>Excerpt from the daily report written by Claude, as it arrives in Telegram on a phone and on a computer.</em></p>
+
 ## Results
 
 - **92/92 and 89/89 figures verified** in two real reports written by Claude on 2026-12-26.
