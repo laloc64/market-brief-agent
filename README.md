@@ -1,93 +1,35 @@
 # market-brief-agent
 
-A read-only AI agent that writes a daily Markdown brief on funding rates and open interest for BTC, ETH and SOL, and **checks every figure in it against the data before publishing**.
+[![CI](https://github.com/laloc64/market-brief-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/laloc64/market-brief-agent/actions/workflows/ci.yml)
+[![Python 3.11–3.15](https://img.shields.io/badge/python-3.11%E2%80%933.15-blue)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-It reads the SQLite database of [funding-scanner](https://github.com/laloc64/funding-scanner), which collects readings from Binance, Bybit, OKX and Hyperliquid. Claude decides which predefined queries to run and writes the text; ordinary code does the math and the checking.
+**LLMs make up numbers in financial reports. This AI agent writes a daily crypto market brief with Claude, and ordinary code blocks the report if any figure does not match the data.**
 
-## Why
+![A real run: Claude writes the brief and the program verifies 92 of 92 figures. Below, the five steps from the database to the published report.](docs/images/cover.png)
 
-Language models write good summaries but can misquote a number, and one wrong figure makes a market report useless. This project separates the two jobs: the model never calculates and never sees the database, only the results of four tools, and a deterministic verifier rejects the report if a figure is not in those results.
+## Results
 
-## Features
+- **92/92 and 89/89 figures verified** in two real reports written by Claude on 2026-12-26.
+- **About $0.04 per report**, [calculated from the tokens of one run](#cost-per-report).
+- **481 automated tests**, which also run in CI on Python 3.11 to 3.15.
 
-- **Tool-using agent** built on the official Claude API Python SDK, with limits on turns and tokens.
-- **Verified figures:** every report ends with `Verified figures: N/N`, and the command fails if any figure has no source.
-- **Read-only by construction:** SQLite is opened with `mode=ro`, and there is no free-form SQL and no order placement.
-- **Offline mode:** the same data in a fixed template, without an API key or any cost.
-- **Data health in every brief:** age of the last reading, missing values and whether funding-scanner's hash chain is intact.
-- **Optional delivery by Telegram, Slack and email**, only for verified reports. If there is no report to trust, it sends a short notice instead.
+## How it works
 
-## Quick start
+1. **Collect.** [funding-scanner](https://github.com/laloc64/funding-scanner) saves funding rates and open interest from Binance, Bybit, OKX and Hyperliquid in a database.
+2. **Query.** Claude chooses which of four fixed tools to call. They return figures already calculated by ordinary code.
+3. **Write.** Claude writes the brief on BTC, ETH and SOL, and is told to copy each figure exactly, never to calculate one.
+4. **Check.** A program compares every percentage, dollar amount and decimal in the text with what the tools returned.
+5. **Deliver.** If they all match, the report is saved and, if you want, sent by Telegram, Slack or email. If one does not, the report is marked as unverified and never sent.
 
-This is the short version. The [user guide](docs/USAGE.md) ([en español](docs/USAGE.es.md)) covers setup, channels, scheduling and troubleshooting.
+## Why it's safe
 
-Requires Python 3.11 or newer. funding-scanner is not on PyPI, so clone it next to this repository and install it first:
+- **Read-only.** The database is opened in read-only mode, and the program has no code to place orders.
+- **Fixed tools.** Claude can only run four predefined queries with validated inputs. It cannot write its own SQL.
+- **Independent verifier.** Ordinary code, not another AI, checks the figures. See [how it works](#how-verification-works) and [what it cannot detect](#limitations).
+- **Protected secrets, fixed destinations.** Keys and passwords are never logged or printed in full. The program connects only to the Claude API, Telegram, Slack and your own email server.
 
-```bash
-git clone https://github.com/laloc64/funding-scanner.git ../funding-scanner
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e ../funding-scanner
-pip install -e ".[dev]"
-
-funding-scanner --db ../funding-scanner/funding.db scan      # collect at least one reading
-market-brief run --db ../funding-scanner/funding.db --offline
-```
-
-To let Claude write the brief, save your settings once and drop the options:
-
-```bash
-market-brief setup
-market-brief doctor        # check the settings and the database
-market-brief run
-```
-
-`setup` asks for the database, the Claude API key, the model and, if you want, a Telegram bot, a Slack [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) and an email account. It hides secrets while you type them and masks them in its summary.
-
-### Configuration
-
-Each setting comes from the first place that has it: an environment variable, the configuration file, or the default.
-
-| Setting | Environment variable | Default |
-| --- | --- | --- |
-| `db` | `MARKET_BRIEF_DB` | `../funding-scanner/funding.db` |
-| `anthropic_api_key` | `ANTHROPIC_API_KEY` | |
-| `model` | `MARKET_BRIEF_MODEL` | `claude-sonnet-5-6` |
-| `telegram.bot_token` | `TELEGRAM_BOT_TOKEN` | |
-| `telegram.chat_id` | `TELEGRAM_CHAT_ID` | |
-| `slack.webhook_url` | `SLACK_WEBHOOK_URL` | |
-| `email.host` | `MARKET_BRIEF_SMTP_HOST` | |
-| `email.port` | `MARKET_BRIEF_SMTP_PORT` | `587` |
-| `email.user` | `MARKET_BRIEF_SMTP_USER` | |
-| `email.password` | `MARKET_BRIEF_SMTP_PASSWORD` | |
-| `email.from` | `MARKET_BRIEF_EMAIL_FROM` | |
-| `email.to` | `MARKET_BRIEF_EMAIL_TO` | |
-
-The file is `~/.config/market-brief/config.toml`, or `market-brief/config.toml` under `XDG_CONFIG_HOME` if that variable is set. **It stores the secrets in plain text**, protected only by its permissions: 600 for the file and 700 for its folder. To keep them out of it, skip those questions and use environment variables; `.env.example` lists them. Secrets are never printed in full or logged, and they are sent only to the service they belong to.
-
-## Commands
-
-| Command | What it does |
-| --- | --- |
-| `market-brief setup` | Asks for the settings and saves them |
-| `market-brief test` | Sends a test message to every configured channel and says which ones worked, without calling Claude |
-| `market-brief doctor` | Checks the configuration, its permissions, the database, the API key and the channels, and says how to fix each problem |
-| `market-brief run` | Writes the brief to `reports/YYYY-MM-DD.md` (UTC date) |
-| `market-brief schedule --time HH:MM` | Runs `run --send` every day at that time; `--status` shows the next run and `--off` removes it |
-| `market-brief tools` | Prints the output of every tool, for debugging |
-
-`run` and `tools` accept `--db PATH`, which wins over the configured database, and `--hours N`, the funding history window from 1 to 168 (default 24). `run` also accepts:
-
-| Option | Effect |
-| --- | --- |
-| `--offline` | Builds the report from a template, without calling the API |
-| `--out FILE` | Writes the report somewhere else |
-| `--send` | Sends the verified report to every configured channel; if verification fails or there is no report, sends a short notice instead |
-| `--telegram` | Sends the verified report only to Telegram, and never a notice |
-
-`run`, `test` and `doctor` accept `--debug`, which prints the full traceback of any error with the secrets hidden. It works only in a terminal, so tracebacks never reach a notice, a channel or a log.
-
-Exit codes: 0 when the report is written, verified and, if asked, sent; 1 when something failed, including one channel; 2 for wrong usage.
+**To run it,** go to the [quick start](#quick-start) or the full user guide in [English](docs/USAGE.md) or [Spanish](docs/USAGE.es.md). The rest of this page is the technical detail.
 
 ## Example output
 
@@ -173,6 +115,32 @@ Verified figures: 90/90
 
 </details>
 
+## Why
+
+Language models write good summaries but can misquote a number, and one wrong figure makes a market report useless. This project separates the two jobs: the model never calculates and never sees the database, only the results of four tools, and a deterministic verifier rejects the report if a figure is not in those results.
+
+It reads the SQLite database of [funding-scanner](https://github.com/laloc64/funding-scanner), which collects readings from Binance, Bybit, OKX and Hyperliquid. Claude decides which predefined queries to run and writes the text; ordinary code does the math and the checking.
+
+## Features
+
+- **Tool-using agent** built on the official Claude API Python SDK, with limits on turns and tokens.
+- **Verified figures:** every report ends with `Verified figures: N/N`, and the command fails if any figure has no source.
+- **Read-only by construction:** SQLite is opened with `mode=ro`, and there is no free-form SQL and no order placement.
+- **Offline mode:** the same data in a fixed template, without an API key or any cost.
+- **Data health in every brief:** age of the last reading, missing values and whether funding-scanner's hash chain is intact.
+- **Optional delivery by Telegram, Slack and email**, only for verified reports. If there is no report to trust, it sends a short notice instead.
+
+## How verification works
+
+1. While the agent runs, the program keeps the raw result of every successful tool call.
+2. `verify_figures` extracts the figures from the finished report: numbers with `%` or the word "percent", with `$` or with decimals.
+3. Each figure is normalized (`$5,749,189,283` becomes `5749189283`) and compared by exact decimal value with the numbers in the tool results.
+4. The report gets the footer `Verified figures: N/N`.
+
+The comparison is strict on purpose. With `10.95` in the data, `10.9%`, `11%` and `-10.95%` all fail, and so does any abbreviated amount, such as `$5.75B` or `$10.95 billion`, because the tools never return amounts that way. Digits inside a timestamp are not evidence.
+
+If a figure has no match, the report is saved as `reports/YYYY-MM-DD.unverified.md` instead of the normal name, the figures are listed on stderr and the command exits with 1. That report is never sent: `--send` sends a notice that says how many figures failed, without quoting them.
+
 ## Architecture
 
 ```text
@@ -217,17 +185,6 @@ The tools return JSON with numbers as text, computed with `Decimal`. Annualizati
 
 `agent.py` calls `messages.create` and runs the requested tools while `stop_reason` is `tool_use`. It uses `tool_choice: auto`, because recent models reject forced tool calls. The loop stops after 8 turns or 150,000 tokens. If the model is cut off, refuses or reaches a limit, no report is saved. API errors are explained in the program's own words, never with the original answer.
 
-## How verification works
-
-1. While the agent runs, the program keeps the raw result of every successful tool call.
-2. `verify_figures` extracts the figures from the finished report: numbers with `%` or the word "percent", with `$` or with decimals.
-3. Each figure is normalized (`$5,749,189,283` becomes `5749189283`) and compared by exact decimal value with the numbers in the tool results.
-4. The report gets the footer `Verified figures: N/N`.
-
-The comparison is strict on purpose. With `10.95` in the data, `10.9%`, `11%` and `-10.95%` all fail, and so does any abbreviated amount, such as `$5.75B` or `$10.95 billion`, because the tools never return amounts that way. Digits inside a timestamp are not evidence.
-
-If a figure has no match, the report is saved as `reports/YYYY-MM-DD.unverified.md` instead of the normal name, the figures are listed on stderr and the command exits with 1. That report is never sent: `--send` sends a notice that says how many figures failed, without quoting them.
-
 ## Cost per report
 
 **About $0.04 per report** with the default model, `claude-sonnet-5-6`. `--offline` costs nothing.
@@ -244,6 +201,78 @@ This comes from one real run on 2026-12-26, which took 2 turns and had 92/92 fig
 Prices are from Anthropic's [pricing page](https://platform.claude.com/docs/en/about-claude/pricing), read on 2026-12-26. The first row uses the price of writing to the 5-minute cache, because the program does not count cache writes separately. At the normal input price of $2.00, the total would be $0.0353, so the real cost is between the two.
 
 Each run prints the tokens it used. The cost changes with the number of turns and the length of the report.
+
+## Quick start
+
+This is the short version. The [user guide](docs/USAGE.md) ([en español](docs/USAGE.es.md)) covers setup, channels, scheduling and troubleshooting.
+
+Requires Python 3.11 or newer. funding-scanner is not on PyPI, so clone it next to this repository and install it first:
+
+```bash
+git clone https://github.com/laloc64/funding-scanner.git ../funding-scanner
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ../funding-scanner
+pip install -e ".[dev]"
+
+funding-scanner --db ../funding-scanner/funding.db scan      # collect at least one reading
+market-brief run --db ../funding-scanner/funding.db --offline
+```
+
+To let Claude write the brief, save your settings once and drop the options:
+
+```bash
+market-brief setup
+market-brief doctor        # check the settings and the database
+market-brief run
+```
+
+`setup` asks for the database, the Claude API key, the model and, if you want, a Telegram bot, a Slack [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) and an email account. It hides secrets while you type them and masks them in its summary.
+
+### Configuration
+
+Each setting comes from the first place that has it: an environment variable, the configuration file, or the default.
+
+| Setting | Environment variable | Default |
+| --- | --- | --- |
+| `db` | `MARKET_BRIEF_DB` | `../funding-scanner/funding.db` |
+| `anthropic_api_key` | `ANTHROPIC_API_KEY` | |
+| `model` | `MARKET_BRIEF_MODEL` | `claude-sonnet-5-6` |
+| `telegram.bot_token` | `TELEGRAM_BOT_TOKEN` | |
+| `telegram.chat_id` | `TELEGRAM_CHAT_ID` | |
+| `slack.webhook_url` | `SLACK_WEBHOOK_URL` | |
+| `email.host` | `MARKET_BRIEF_SMTP_HOST` | |
+| `email.port` | `MARKET_BRIEF_SMTP_PORT` | `587` |
+| `email.user` | `MARKET_BRIEF_SMTP_USER` | |
+| `email.password` | `MARKET_BRIEF_SMTP_PASSWORD` | |
+| `email.from` | `MARKET_BRIEF_EMAIL_FROM` | |
+| `email.to` | `MARKET_BRIEF_EMAIL_TO` | |
+
+The file is `~/.config/market-brief/config.toml`, or `market-brief/config.toml` under `XDG_CONFIG_HOME` if that variable is set. **It stores the secrets in plain text**, protected only by its permissions: 600 for the file and 700 for its folder. To keep them out of it, skip those questions and use environment variables; `.env.example` lists them. Secrets are never printed in full or logged, and they are sent only to the service they belong to.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `market-brief setup` | Asks for the settings and saves them |
+| `market-brief test` | Sends a test message to every configured channel and says which ones worked, without calling Claude |
+| `market-brief doctor` | Checks the configuration, its permissions, the database, the API key and the channels, and says how to fix each problem |
+| `market-brief run` | Writes the brief to `reports/YYYY-MM-DD.md` (UTC date) |
+| `market-brief schedule --time HH:MM` | Runs `run --send` every day at that time; `--status` shows the next run and `--off` removes it |
+| `market-brief tools` | Prints the output of every tool, for debugging |
+
+`run` and `tools` accept `--db PATH`, which wins over the configured database, and `--hours N`, the funding history window from 1 to 168 (default 24). `run` also accepts:
+
+| Option | Effect |
+| --- | --- |
+| `--offline` | Builds the report from a template, without calling the API |
+| `--out FILE` | Writes the report somewhere else |
+| `--send` | Sends the verified report to every configured channel; if verification fails or there is no report, sends a short notice instead |
+| `--telegram` | Sends the verified report only to Telegram, and never a notice |
+
+`run`, `test` and `doctor` accept `--debug`, which prints the full traceback of any error with the secrets hidden. It works only in a terminal, so tracebacks never reach a notice, a channel or a log.
+
+Exit codes: 0 when the report is written, verified and, if asked, sent; 1 when something failed, including one channel; 2 for wrong usage.
 
 ## Running on a schedule
 
