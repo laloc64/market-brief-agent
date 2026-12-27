@@ -7,6 +7,7 @@ from conftest import (
     API_KEY,
     BOT_TOKEN,
     NOW,
+    SMTP_PASSWORD,
     WEBHOOK,
     FakeClient,
     assert_no_secrets,
@@ -14,16 +15,27 @@ from conftest import (
     text,
     tool_use,
 )
+from funding_scanner.report import DISCLAIMER
 
 from market_brief import channels, cli
 from market_brief.channels import Channel, Telegram
+from market_brief.telegram import Html
 
 GOOD = "# Brief\n\nBTC on binanceusdm pays 10.95% with $5,120,000,000 of open interest."
+ENDING = f"\n\n_{DISCLAIMER}_\n\nVerified figures: "
+GOOD_HTML = "<b>Brief</b>\n" + GOOD.partition("\n\n")[2]
 BAD = "# Brief\n\nBTC pays 10.95% and ETH pays 77.7%."
 ENV = {
     "ANTHROPIC_API_KEY": API_KEY,
     "TELEGRAM_BOT_TOKEN": BOT_TOKEN,
     "TELEGRAM_CHAT_ID": "42",
+}
+EMAIL = {
+    "MARKET_BRIEF_SMTP_HOST": "smtp.example.com",
+    "MARKET_BRIEF_SMTP_USER": "me",
+    "MARKET_BRIEF_SMTP_PASSWORD": SMTP_PASSWORD,
+    "MARKET_BRIEF_EMAIL_FROM": "me@example.com",
+    "MARKET_BRIEF_EMAIL_TO": "you@example.org",
 }
 REQUEST = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
 
@@ -74,17 +86,56 @@ def writes(report):
 def test_a_verified_report_is_sent(send, telegram):
     assert send(writes(GOOD)) == 0
     assert [message[:2] for message in telegram] == [(BOT_TOKEN, "42")]
-    assert send.messages[0].startswith(GOOD)
-    assert send.messages[0].endswith("Verified figures: 2/2")
+    assert send.messages == [f"{GOOD_HTML}\n\n<i>{DISCLAIMER}</i>\n\nVerified figures: 2/2"]
+    assert isinstance(send.messages[0], Html)
     assert "✓ Telegram: report sent" in send.out
+    assert send.err.count("\n") == 1  # only the tokens used
 
 
-def test_every_configured_channel_gets_the_report(send, slack):
-    assert send(writes(GOOD), env={**ENV, "SLACK_WEBHOOK_URL": WEBHOOK}) == 0
+def test_only_telegram_gets_another_format(send, slack, smtp, tmp_path):
+    assert send(writes(GOOD), env={**ENV, **EMAIL, "SLACK_WEBHOOK_URL": WEBHOOK}) == 0
+    report = f"{GOOD}{ENDING}2/2\n"
+    assert (tmp_path / "reports" / "2026-12-10.md").read_text(encoding="utf-8") == report
     ((url, payload),) = slack
     assert url == WEBHOOK
-    assert payload["blocks"][0]["text"] == send.messages[0]
-    assert "✓ Telegram: report sent\n✓ Slack: report sent\n" in send.out
+    assert payload["blocks"][0]["text"] == report.strip()
+    assert smtp.mails[0].get_content() == report
+    assert send.messages[0].startswith(GOOD_HTML)
+    assert "✓ Telegram: report sent\n✓ Slack: report sent\n✓ Email: report sent\n" in send.out
+
+
+def drop_a_figure(report, limit):
+    return [Html(report.replace("10.95%", ""))]
+
+
+def change_a_figure(report, limit):
+    return [Html(report.replace("10.95%", "10.94%"))]
+
+
+def fail(report, limit):
+    raise RuntimeError("a bug in the conversion")
+
+
+@pytest.mark.parametrize("conversion", [drop_a_figure, change_a_figure, fail])
+def test_telegram_gets_the_original_if_the_conversion_changes_a_figure(
+    send, monkeypatch, conversion
+):
+    monkeypatch.setattr(channels, "to_html", conversion)
+    assert send(writes(GOOD)) == 0
+    assert send.messages == [f"{GOOD}{ENDING}2/2"]
+    assert not isinstance(send.messages[0], Html)
+    assert "note: Telegram gets the report as plain Markdown" in send.err
+    assert "a bug" not in send.err + send.out
+
+
+def test_a_figure_repeated_by_the_conversion_is_noticed(send):
+    # The label of a column is written in every row, so its figure would count twice.
+    table = (
+        "| Asset | Exchange | Above 10.95% |\n|---|---|---|\n| BTC | OKX | no |\n| ETH | OKX | no |"
+    )
+    assert send(writes(f"# Brief\n\n{table}")) == 0
+    assert send.messages == [f"# Brief\n\n{table}{ENDING}1/1"]
+    assert not isinstance(send.messages[0], Html)
 
 
 def test_no_channel_gets_an_unverified_report(send, slack):
@@ -99,12 +150,14 @@ def test_an_offline_report_can_be_sent_without_a_key(send):
     env = {key: value for key, value in ENV.items() if key != "ANTHROPIC_API_KEY"}
     assert send(None, "--offline", env=env) == 0
     assert "Verified figures: " in send.messages[-1]
+    assert all(isinstance(message, Html) for message in send.messages)
 
 
 def test_an_unverified_report_is_replaced_by_a_notice(send, tmp_path):
     assert send(writes(BAD)) == 1
     (notice,) = send.messages
     assert notice.startswith("market-brief: 2026-12-10 failed verification")
+    assert not isinstance(notice, Html)
     assert "1 of 2 figures" in notice
     # Nothing of the report leaves the computer, not even the figures that were right.
     assert "77.7" not in notice and "10.95" not in notice and "BTC" not in notice
@@ -165,7 +218,7 @@ def test_a_missing_key_sends_a_notice(send):
 def test_a_failing_channel_does_not_stop_the_others(send, monkeypatch):
     monkeypatch.setattr(channels, "CHANNELS", (Broken, Incomplete, Telegram))
     assert send(writes(GOOD)) == 1
-    assert send.messages[0].startswith(GOOD)
+    assert send.messages[0].startswith(GOOD_HTML)
     assert send.out.splitlines()[1:] == [
         "✗ Broken: out of order",
         "✗ Incomplete: incomplete.setting is not set",

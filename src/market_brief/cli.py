@@ -18,7 +18,7 @@ import anthropic
 
 from . import schedule
 from .agent import AgentError, ClaudeClient, run_agent
-from .channels import Channel, ChannelError, Telegram, configured_channels
+from .channels import Channel, ChannelError, FigureCheck, Telegram, configured_channels
 from .config import DEFAULT_DB, Config, ConfigError, load_config
 from .db import ReadOnlyStore, StoreError
 from .debug import show_tracebacks
@@ -282,7 +282,7 @@ def _run(
         raise UsageError("--out cannot be the database")
 
     try:
-        report, path, result = _write_report(args, config, client_factory, now, out)
+        report, path, result, tool_results = _write_report(args, config, client_factory, now, out)
     except Exception as exc:
         if args.send:
             notice = no_report_notice(f"{now:%Y-%m-%d}", _reason(exc))
@@ -294,7 +294,12 @@ def _run(
             notice = unverified_notice(path, result)
             _deliver(channels, notice, "notice sent, the report failed verification")
         return _fail(f"figures not found in the tool results: {', '.join(result.unverified)}")
-    return 0 if _deliver(channels, report, "report sent") else 1
+
+    def same_figures(converted: str) -> bool:
+        check = verify_figures(converted, tool_results)
+        return check.total == result.total and not check.unverified
+
+    return 0 if _deliver(channels, report, "report sent", same_figures) else 1
 
 
 def _chosen_channels(args: argparse.Namespace, config: Config) -> list[Channel]:
@@ -320,7 +325,7 @@ def _write_report(
     client_factory: ClientFactory,
     now: datetime,
     out: Path,
-) -> tuple[str, Path, VerificationResult]:
+) -> tuple[str, Path, VerificationResult, list[str]]:
     api_key = config["anthropic_api_key"]
     if not args.offline and not api_key:
         raise MissingKeyError(
@@ -342,7 +347,7 @@ def _write_report(
             )
     result = verify_figures(report, tool_results)
     report = add_footer(report, result)
-    return report, save_report(report, out, result), result
+    return report, save_report(report, out, result), result, tool_results
 
 
 def _reason(exc: Exception) -> str:
@@ -358,12 +363,14 @@ def _reason(exc: Exception) -> str:
     return "an unexpected error"
 
 
-def _deliver(channels: Sequence[Channel], text: str, done: str) -> bool:
+def _deliver(
+    channels: Sequence[Channel], text: str, done: str, same_figures: FigureCheck | None = None
+) -> bool:
     """Send the text to every channel, even if one fails. True if all of them worked."""
     all_sent = True
     for channel in channels:
         try:
-            channel.send(text)
+            channel.send(text, same_figures)
         except ChannelError as exc:
             logger.debug("%s failed", channel.name, exc_info=True)
             all_sent = False

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import smtplib
 import ssl
 import sys
@@ -10,14 +11,21 @@ import time
 import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Sequence
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from typing import Any, ClassVar
 
-from funding_scanner.alerts import send_telegram
+from funding_scanner.alerts import TELEGRAM_URL, send_telegram
 
 from .config import Config, problem, section_keys
 from .report import split_message, title
+from .telegram import Html, to_html
+
+logger = logging.getLogger(__name__)
+
+# Says if a converted report still has the same figures, all of them verified.
+FigureCheck = Callable[[str], bool]
 
 
 class ChannelError(Exception):
@@ -54,11 +62,14 @@ class Channel(ABC):
                 found.append(f"{key} is not valid: {wrong}")
         return found
 
-    def send(self, text: str) -> None:
-        """Deliver the text, in several messages if it is long, or raise ``ChannelError``."""
+    def send(self, text: str, same_figures: FigureCheck | None = None) -> None:
+        """Deliver the text, in several messages if it is long, or raise ``ChannelError``.
+
+        ``same_figures`` is given only for reports, and lets the channel change their format.
+        """
         if self.problems:
             raise ChannelError("; ".join(self.problems))
-        messages = split_message(text, self.limit)
+        messages = self._messages(text, same_figures)
         for number, message in enumerate(messages, start=1):
             if number > 1:
                 time.sleep(self.pause)
@@ -68,6 +79,9 @@ class Channel(ABC):
                 # The original error can include credentials, such as a URL with a token.
                 part = f"message {number} of {len(messages)} failed: " if len(messages) > 1 else ""
                 raise ChannelError(part + self._reason(exc)) from None
+
+    def _messages(self, text: str, same_figures: FigureCheck | None) -> Sequence[str]:
+        return split_message(text, self.limit)
 
     @abstractmethod
     def _send_message(self, message: str) -> None:
@@ -83,8 +97,22 @@ class Telegram(Channel):
     section = "telegram"
     limit = 4000  # Telegram accepts 4096, counting some emoji as two
 
+    def _messages(self, text: str, same_figures: FigureCheck | None) -> Sequence[str]:
+        """Reports are sent as HTML, or as they are if that could change a figure."""
+        if same_figures:
+            try:
+                messages = to_html(text, self.limit)
+                if same_figures("\n".join(messages)):
+                    return messages
+            except Exception:
+                # A problem with the format must never stop a report.
+                logger.debug("the report could not be converted for Telegram", exc_info=True)
+            print("note: Telegram gets the report as plain Markdown", file=sys.stderr)
+        return super()._messages(text, same_figures)
+
     def _send_message(self, message: str) -> None:
-        send_telegram(self._config["telegram.bot_token"], self._config["telegram.chat_id"], message)
+        send = send_telegram_html if isinstance(message, Html) else send_telegram
+        send(self._config["telegram.bot_token"], self._config["telegram.chat_id"], message)
 
     def _reason(self, exc: Exception) -> str:
         token = "the bot token was refused: copy it again from @BotFather"
@@ -197,8 +225,15 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def post_json(url: str, payload: dict[str, Any], timeout: float = 10.0) -> None:
-    """Any answer that is not a success raises an error."""
+def send_telegram_html(token: str, chat_id: str, message: str) -> None:
+    """Like funding-scanner's ``send_telegram``, which only sends plain text."""
+    payload = {"chat_id": chat_id, "text": message, "parse_mode": "HTML"}
+    if not json.loads(post_json(TELEGRAM_URL.format(token=token), payload)).get("ok"):
+        raise RuntimeError("Telegram did not accept the message")
+
+
+def post_json(url: str, payload: dict[str, Any], timeout: float = 10.0) -> bytes:
+    """Return the answer. Any answer that is not a success raises an error."""
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -206,7 +241,7 @@ def post_json(url: str, payload: dict[str, Any], timeout: float = 10.0) -> None:
         method="POST",
     )
     with urllib.request.build_opener(_NoRedirects).open(request, timeout=timeout) as response:
-        response.read()
+        return response.read()
 
 
 def _http_reason(exc: Exception, host: str, reasons: dict[int, str]) -> str:

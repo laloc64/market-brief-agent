@@ -160,13 +160,13 @@ def https(monkeypatch):
     """Answer HTTPS requests with the given status and record them."""
     requests = []
 
-    def install(code, **headers):
+    def install(code, answer_body=b"raw answer", **headers):
         def https_open(handler, request):
             requests.append(request)
             fields = email.message.Message()
             for name, value in headers.items():
                 fields[name] = value
-            body = io.BytesIO(b"raw answer")
+            body = io.BytesIO(answer_body)
             answer = urllib.response.addinfourl(body, fields, request.full_url, code)
             answer.msg = "raw reason"
             return answer
@@ -175,6 +175,37 @@ def https(monkeypatch):
         return requests
 
     return install
+
+
+def test_telegram_gets_a_report_as_html(https):
+    requests = https(200, b'{"ok": true}')
+    Telegram(load_config(TELEGRAM)).send("**BTC** <1%", lambda converted: True)
+    (request,) = requests
+    assert (request.full_url, request.method) == (URL, "POST")
+    assert json.loads(request.data) == {
+        "chat_id": "42",
+        "text": "<b>BTC</b> &lt;1%",
+        "parse_mode": "HTML",
+    }
+
+
+@pytest.mark.parametrize(
+    ("code", "answer", "reason"),
+    [
+        (200, b'{"ok": false, "description": "raw answer"}', "the message was not accepted"),
+        (200, b"raw answer", "the message was not accepted"),
+        (302, b"raw answer", "api.telegram.org answered HTTP 302"),
+        (400, b"raw answer", "the message was refused: check the chat id"),
+        (401, b"raw answer", "the bot token was refused"),
+    ],
+)
+def test_html_failures_are_explained_without_secrets(https, code, answer, reason):
+    requests = https(code, answer, Location=OTHER_HOST)
+    with pytest.raises(ChannelError, match=reason) as caught:
+        Telegram(load_config(TELEGRAM)).send("**BTC**", lambda converted: True)
+    assert "raw" not in str(caught.value)
+    assert_no_secrets(str(caught.value))
+    assert [request.host for request in requests] == ["api.telegram.org"]
 
 
 def test_slack_gets_a_markdown_block_and_a_plain_summary(https):

@@ -192,7 +192,7 @@ def test_a_telegram_failure_keeps_the_report_and_hides_the_token(run, workdir, c
     def failing(token, chat_id, message):
         raise OSError(f"https://api.telegram.org/bot{token}/sendMessage failed")
 
-    monkeypatch.setattr(channels, "send_telegram", failing)
+    monkeypatch.setattr(channels, "send_telegram_html", failing)
     assert run("--offline", "--telegram", env=TELEGRAM) == 1
     assert (workdir / "reports" / "2026-12-10.md").exists()
     output = capsys.readouterr()

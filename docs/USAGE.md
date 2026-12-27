@@ -114,6 +114,7 @@ market-brief run --send        # and sent to every configured channel
 The report is saved as `reports/YYYY-MM-DD.md`, with the UTC date, in the folder where you are. With `--send`:
 
 - A verified report is sent to every channel. If one channel fails, the others still get it.
+- Telegram cannot show tables, so there each row is a line, such as `BTC · Binance: -0.07% (24h avg 4.80%, range -0.07% to 9.21%)`. The figures are the same, and the saved file does not change.
 - A report with a figure that is not in the data is never sent. It is saved as `YYYY-MM-DD.unverified.md`, and the channels get a short notice.
 - If there is no report, for example because the API did not answer, the channels get a short notice with the reason.
 

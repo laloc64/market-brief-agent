@@ -111,9 +111,10 @@ def tool_use(name: str, tool_input: dict[str, Any], call_id: str = "toolu_1") ->
 
 @pytest.fixture
 def telegram(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
-    """Replace the Telegram sender with a list of (token, chat id, text)."""
+    """Replace both Telegram senders with a list of (token, chat id, text or ``Html``)."""
     sent: list[tuple[str, str, str]] = []
-    monkeypatch.setattr(channels, "send_telegram", lambda *message: sent.append(message))
+    for sender in ("send_telegram", "send_telegram_html"):
+        monkeypatch.setattr(channels, sender, lambda *message: sent.append(message))
     return sent
 
 

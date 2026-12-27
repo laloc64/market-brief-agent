@@ -12,7 +12,7 @@
 
 - **92/92 and 89/89 figures verified** in two real reports written by Claude on 2026-12-26.
 - **About $0.04 per report**, [calculated from the tokens of one run](#cost-per-report).
-- **481 automated tests**, which also run in CI on Python 3.11 to 3.15.
+- **531 automated tests**, which also run in CI on Python 3.11 to 3.15.
 
 ## How it works
 
@@ -128,7 +128,7 @@ It reads the SQLite database of [funding-scanner](https://github.com/laloc64/fun
 - **Read-only by construction:** SQLite is opened with `mode=ro`, and there is no free-form SQL and no order placement.
 - **Offline mode:** the same data in a fixed template, without an API key or any cost.
 - **Data health in every brief:** age of the last reading, missing values and whether funding-scanner's hash chain is intact.
-- **Optional delivery by Telegram, Slack and email**, only for verified reports. If there is no report to trust, it sends a short notice instead.
+- **Optional delivery by Telegram, Slack and email**, only for verified reports. If there is no report to trust, it sends a short notice instead. Telegram has no headings or tables, so there each table row becomes a short line.
 
 ## How verification works
 
@@ -140,6 +140,8 @@ It reads the SQLite database of [funding-scanner](https://github.com/laloc64/fun
 The comparison is strict on purpose. With `10.95` in the data, `10.9%`, `11%` and `-10.95%` all fail, and so does any abbreviated amount, such as `$5.75B` or `$10.95 billion`, because the tools never return amounts that way. Digits inside a timestamp are not evidence.
 
 If a figure has no match, the report is saved as `reports/YYYY-MM-DD.unverified.md` instead of the normal name, the figures are listed on stderr and the command exits with 1. That report is never sent: `--send` sends a notice that says how many figures failed, without quoting them.
+
+The Telegram version is made from the verified report by ordinary code, which copies every figure as written. It is checked again before sending: `verify_figures` must find the same number of figures and all of them in the data. If not, Telegram gets the original Markdown.
 
 ## Architecture
 
@@ -158,6 +160,7 @@ src/market_brief/
   schedule.py  market-brief schedule, with a systemd user timer
   debug.py     tracebacks for --debug, without secrets
   channels.py  where reports are sent: Telegram, Slack and email
+  telegram.py  the report in Telegram's HTML, with tables as lines
   db.py        funding-scanner's store, reopened read-only
   tools.py     the four tools: schemas, input validation and execution
   prompts.py   system prompt and daily request

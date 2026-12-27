@@ -17,6 +17,7 @@ Code, tests and docs are written in English. The user guide also has a Spanish v
 - `ReadOnlyStore` must not run the DDL of `SnapshotStore`, and every inherited write method must raise.
 - Settings come from environment variables, then `config.toml` (under `XDG_CONFIG_HOME` or `~/.config`), then defaults. Add new ones to `SETTINGS` in `config.py`.
 - Delivery channels are subclasses of `Channel` in `channels.py`. They raise only `ChannelError`, with a message that is safe to print.
+- Telegram gets the verified report as HTML from `telegram.py`, which copies every figure as written. Send it only if `verify_figures` finds the same total and nothing unverified; otherwise send the original Markdown. Never cut a tag or a table row between messages.
 - `schedule` only touches `market-brief.service` and `market-brief.timer` in the user's systemd folder. Tests use the simulated systemd in `tests/test_schedule.py`, never the real one.
 - Tools are predefined queries with validated parameters. They return JSON with numbers as text (percentages with 2 decimals).
 - Never force tools: use `tool_choice` `auto`, because recent models reject forced tool use.

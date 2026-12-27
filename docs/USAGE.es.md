@@ -114,6 +114,7 @@ market-brief run --send        # y enviado a todos los canales configurados
 El reporte se guarda como `reports/AAAA-MM-DD.md`, con la fecha UTC, en la carpeta donde estés. Con `--send`:
 
 - Un reporte verificado se envía a todos los canales. Si un canal falla, los demás lo reciben igual.
+- Telegram no puede mostrar tablas, así que ahí cada fila es una línea, como `BTC · Binance: -0.07% (24h avg 4.80%, range -0.07% to 9.21%)`. Las cifras son las mismas y el archivo guardado no cambia.
 - Un reporte con una cifra que no está en los datos nunca se envía. Se guarda como `AAAA-MM-DD.unverified.md` y los canales reciben un aviso corto.
 - Si no hay reporte, por ejemplo porque la API no respondió, los canales reciben un aviso corto con el motivo.
 
